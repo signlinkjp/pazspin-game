@@ -1,6 +1,6 @@
 # PAZSPIN!!（パズスピ‼️）— iOS
 
-`PAZSPIN-v0.2.3-source` を TestFlight に載せるための iOS ラッパーと、トモアキさんの
+`PAZSPIN-v0.2.4-source` を TestFlight に載せるための iOS ラッパーと、トモアキさんの
 追加指示（オープニング演出・アイコン差し替え）を反映したリポジトリ。
 
 ## 中身
@@ -12,54 +12,74 @@
 | `Pazspin/www/` | 上記の生成物（コミット対象）。iOS に同梱されるのはこれ。 |
 | `Pazspin/PazspinApp.swift` | SwiftUI + WKWebView。バンドル内の `www/index.html` だけを読み、外部へは通信しない。 |
 | `Pazspin/Assets.xcassets` | アプリアイコン 1024×1024（`AppIcon.png`）。 |
-| `tools/release-gate.sh` | Release ビルド時に `release-approved.sha256` と `Pazspin/www/index.html` のハッシュが一致しないと止める。 |
-| `.github/workflows/ios-testflight.yml` | GitHub Actions で archive → 署名済み IPA → （任意で）TestFlight へ。 |
+| `tools/release-gate.sh` | Release ビルド時に `release-approved.sha256` と `Pazspin/www/index.html` のハッシュ、版表記（`PAZSPIN v0.2.4`）が一致しないと止める。 |
+| `tests/browser-ui-check.py` | v0.2.4 同梱テストの移植（`dist/` → `web/`、`intro.js` は無効化して読み込み、Chromium は `/usr/bin/chromium` が無ければ Playwright 同梱を使う）。 |
+| `.github/workflows/ios-testflight.yml` | GitHub Actions で archive → 署名済み IPA →（任意で）TestFlight へ。 |
 
 ## 版
 
-- MARKETING_VERSION `0.2.3` / 初回 Build 1
+- MARKETING_VERSION `0.2.4` / Build 2（Build 1 は `0.2.3 (1)`）
 - Bundle ID `jp.signlink.Pazspin` / Team `TGBNH8WJV6`
 - 表示名 `パズスピ`（アプリ内の表記は `パズスピ‼️`）
 - iPhone 専用 / iOS 17.0〜 / 縦横対応
 - `ITSAppUsesNonExemptEncryption = NO`（通信なし・独自暗号なし）
 
-## v0.2.3 からの差分
+## v0.2.4 の取り込み（v0.2.3 からの差分）
 
-1. **オープニング演出**（`web/intro.js` + `style.css` 末尾）: 7 体のパズピーが左右・奥から
-   走り込み、ぴょんと並び、順に「P A Z S P I N」の文字へ変わる。下に「★ PUZZLE SPIN ★」。
-   約 1.9 秒で終わり、タップで即スキップ、設定の「演出を軽減」ON なら 0.3 秒で表示。
-   ホーム画面は演出の裏に用意済みなので、フェードでそのまま繋がる。
-2. **アイコン**: トモアキさんのロゴ画像の四隅の黒を白 `#FFFFFF` に置き換え、
-   アンチエイリアスの境界も白に溶かした 1024×1024 / RGB（透過なし）。
-3. `web/app.js` の末尾に `playIntro()` の呼び出しを 1 行追加（`intro.js` を import）。
+ZIP（`PAZSPIN-v0.2.4-source-7ff00718f2714f99b91321d47be878b2.zip`、実体は ZIP）の
+`dist/` を `web/` に反映した。ゲーム側の変更は次のとおり。
 
-ゲーム本体のロジック（`engine.js` / `world*.js`）と `config.json` は ZIP のまま。
+1. **AUTO を単一ボタンに集約**: 新規開始・続きからは AUTO ON。手動スピンボタンは廃止。
+2. **数字と盤面の大型化**: 残り時間・保留を大きくし、盤面とスロットを左右 5px 程度まで拡幅。
+3. **設定「直近の連鎖を表示」を追加**（保存対応）。OFF でも高さを確保し、盤面・スロットの座標は不変。
+4. **表示領域の分離**: スロット当たりはスロット内、連鎖・操作案内は盤面下の固定ストリップ。連鎖中の得点も表示。
+5. **ドラッグ操作**: ドラッグ制限の設定を削除。離した指に最も近いマスを採用（盤面外はキャンセル）、閾値 12px→7px、盤面単位の pointer capture。
+6. **ジョーピー**: 本体 → 通常ブロックの 2 タップで同種類を全消去（選択画面なし、キャンセルで未消費）。
+7. **消去系特殊の範囲発光を 500ms 延長**（演出を軽減では延長なし）。
+
+`engine.js` / `world*.js` / `world-data.js` / `three.module.min.js` / アセット類は
+v0.2.3 と同一（バイト一致）。`config.json` の `version` だけが `0.2.2` → `0.2.4` に変わった。
+
+### iOS 側で維持したもの（Build 1 の追加分）
+
+1. **オープニング演出**（`web/intro.js` + `style.css` 末尾）: v0.2.4 には含まれないため、そのまま維持。
+   7 体のパズピーが走り込み、順に「P A Z S P I N」へ変わる（約 1.9 秒、タップでスキップ、「演出を軽減」で短縮）。
+2. **アイコン**: 四隅の黒を白 `#FFFFFF` に置き換えた 1024×1024 / RGB（透過なし）。変更なし。
+3. `web/app.js` の先頭 `import` と末尾の `playIntro()` 呼び出し（各 1 行）。
+
+ゲーム本体のロジックには手を入れていない。
 
 ## ビルド
 
 ```
 python3 tools/build-bundle.py          # web/ -> Pazspin/www（コミットする）
 python3 tools/build-bundle.py --check  # 生成物が最新かだけ確認
+sh tools/release-gate.sh               # 承認ハッシュと版表記の確認（Release ビルドでも走る）
 ```
 
 CI は GitHub Actions → `iOS TestFlight` → Run workflow。
 `signing=manual` / `build_number`（空なら run+100）/ `upload=no`（既定）で、
-まず署名済み IPA ができることを確認する。ASC にアプリレコードを作ったあと
-`upload=yes` で TestFlight に載せる。
+まず署名済み IPA ができることを確認する。`upload=yes` で TestFlight に載る。
 
 ## 検証
 
-`Pazspin/www/index.html` を実ブラウザ（Chromium 390×844 / 844×390 / 320×568 / 375×667）で
-`file://` から直接開いて確認済み（HTTP 35 項目・file:// 37 項目すべて PASS）。
-CI Run 47590117330 で署名済み IPA まで確認済み。画面は `docs/screens/`、
-詳細は `acceptance-report.md`。
+`Pazspin/www/index.html` を実ブラウザ（Playwright Chromium 1255 / SwiftShader）で
+HTTP 配信と `file://`（= WKWebView と同じバンドル条件）の両方から開いて確認。
+
+- HTTP 配信: **64 項目 PASS / 0 FAIL**、コンソールエラー 0
+- `file://`: **66 項目 PASS / 0 FAIL**、コンソールエラー 0
+- v0.2.4 同梱テスト（`tests/browser-ui-check.py`）: 全項目 PASS
+- 画面: 320×568 / 375×667 / 393×852 / 430×932 と横向き 844×390 で横スクロールなし、
+  盤面・スロットが幅を使用、連鎖ドックが画面内
+
+画面は `docs/screens/`（v0.2.4 で撮り直し）、詳細は `docs/v0.2.4-acceptance.md`。
 
 > `web/assets/world/models/` には `A.json` と `a.json` のように大文字小文字だけが違う
 > ファイル名があるため、case-insensitive な macOS 上で `tools/build-bundle.py` を
 > 実行すると 7 体ぶんのモデルが欠ける。**再生成は Linux/CI で行うこと**（コミット済みの
 > `Pazspin/www` は 14 体すべて入っている）。
 
-## App Store Connect 登録（トモアキさんの操作）
+## App Store Connect 登録
 
 | 項目 | 値 |
 |---|---|
@@ -69,5 +89,7 @@ CI Run 47590117330 で署名済み IPA まで確認済み。画面は `docs/scre
 | バンドルID | `jp.signlink.Pazspin` |
 | SKU | `PAZSPIN001` |
 | ユーザアクセス | フルアクセス |
+| App ID | `6843568342` |
+| 内部グループ | `PAZSPIN!! 内部`（`hasAccessToAllBuilds`） |
 
-登録後、Actions → `iOS TestFlight` → Run workflow（`signing=manual` / `upload=yes` / ビルド番号 1）。
+Actions → `iOS TestFlight` → Run workflow（`signing=manual` / `upload=yes` / ビルド番号 2）。

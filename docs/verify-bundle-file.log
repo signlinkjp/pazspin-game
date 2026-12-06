@@ -1,0 +1,72 @@
+PASS intro overlay appears
+PASS intro has 7 characters — 7
+PASS intro ends by itself in about 2s — 2.50s after first frame
+PASS home panel reachable after intro
+PASS tap skips the intro — 0.85s
+PASS reduced motion shortens the intro — 0.82s
+PASS title — パズスピ‼️ | PAZSPIN!!
+PASS footer shows v0.2.4 — BEST 0 · v0.2.4
+スコアを共有
+PASS home start button
+PASS 36 tiles rendered
+PASS single AUTO button, ON at start
+PASS manual spin button removed
+PASS 24h clock format — 02:00
+PASS board + reels fill the width — board 380px, reels 364px
+PASS chain dock inside the viewport — bottom 819
+PASS a valid swap chains — 連鎖 2! · +1,200pt
+PASS score increased after chain — 7,000
+PASS clock counts down — 02:00 -> 01:53
+PASS settings opens
+PASS settings rows — 6
+PASS drag-limit select removed
+PASS show-chain switch added
+PASS chain dock hides when switch is OFF — hidden
+PASS board geometry unchanged with the dock hidden — {'x': 5, 'y': 342.578125, 'w': 380, 'h': 409.421875, 'b': 752} vs {'x': 5, 'y': 342.578125, 'w': 380, 'h': 409.421875, 'b': 752}
+PASS chain dock returns when switch is ON
+PASS english UI applies — New game
+PASS large text class
+PASS help opens
+PASS paytable rows — 8
+PASS special guide cards — 6
+PASS 3D world renders — 3D WORLD
+PASS world count label — 8/14
+PASS catalog opens
+PASS catalog cards — 14
+PASS world closes — overlay world-overlay hidden
+PASS resume button offered
+PASS resume turns AUTO ON
+PASS JOPY opens no type chooser
+PASS JOPY asks for a board tile — ジョーピー：消したい通常ブロックをタップ
+PASS JOPY cancel keeps the tile
+PASS JOPY effect glows — 8
+PASS JOPY glow lasts about 500ms (not the 155ms chain flash) — 907ms total
+PASS AUTO consumes a credit on its own — spins=1, pendingSpin=set
+PASS AUTO OFF stops the next spin — 1 -> 1
+PASS AUTO OFF is persisted in the saved game — False
+PASS resumed clock is the saved 0:00-ish — 00:01
+PASS result modal on timeout (after the running spin settles) — 00:00
+PASS play again restarts
+PASS no horizontal overflow 393x852 — overflow=0px
+PASS board uses the width 393x852 — board 383px
+PASS chain dock inside the viewport 393x852 — bottom 827 / 852
+PASS no horizontal overflow 430x932 — overflow=0px
+PASS board uses the width 430x932 — board 420px
+PASS chain dock inside the viewport 430x932 — bottom 907 / 932
+PASS no horizontal overflow small-320x568 — overflow=0px
+PASS board uses the width small-320x568 — board 310px
+PASS chain dock inside the viewport small-320x568 — bottom 543 / 568
+PASS no horizontal overflow se-iphone-375x667 — overflow=0px
+PASS board uses the width se-iphone-375x667 — board 365px
+PASS chain dock inside the viewport se-iphone-375x667 — bottom 642 / 667
+PASS no horizontal overflow landscape-844x390 — overflow=0px
+PASS board uses the width landscape-844x390 — board 530px
+PASS chain dock inside the viewport landscape-844x390 — bottom 365 / 390
+PASS image assets load — {"sprite": [1024, 512], "special": [1312, 1199]}
+PASS audio assets load — {"sfx": "ok", "bgm": "ok"}
+PASS config + 3D models embedded — 736565 chars of inline bundle
+
+--- console/page issues (0) ---
+--- warnings (0) ---
+
+66 checks, 0 failed
