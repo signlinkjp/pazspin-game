@@ -166,7 +166,12 @@ def main() -> int:
             if not target.exists():
                 problems.append(f"missing {rel}")
             elif target.read_bytes() != data:
-                problems.append(f"differs {rel}")
+                old = target.read_bytes()
+                at = next((i for i, (a, b) in enumerate(zip(old, data)) if a != b), min(len(old), len(data)))
+                problems.append(
+                    f"differs {rel} at byte {at} (committed {len(old)} B, rebuilt {len(data)} B): "
+                    f"{old[max(0, at - 40):at + 40]!r} != {data[max(0, at - 40):at + 40]!r}"
+                )
         if WWW.exists():
             for path in sorted(WWW.rglob("*")):
                 if path.is_file():
