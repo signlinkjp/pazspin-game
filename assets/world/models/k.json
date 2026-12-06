@@ -1,0 +1,12 @@
+{
+  "format": "PAZPY procedural mesh v1",
+  "id": "k",
+  "body": "rounded ellipsoid",
+  "eyes": "two small dark spheres, no whites",
+  "hands": "two small spheres",
+  "feet": "two short horizontal capsules",
+  "hat": "crown",
+  "accessory": "bomb",
+  "geometryUnits": "meters",
+  "palette": "#22232b"
+}

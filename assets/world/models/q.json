@@ -1,0 +1,12 @@
+{
+  "format": "PAZPY procedural mesh v1",
+  "id": "q",
+  "body": "rounded ellipsoid",
+  "eyes": "two small dark spheres, no whites",
+  "hands": "two small spheres",
+  "feet": "two short horizontal capsules",
+  "hat": "tiara",
+  "accessory": "vertical beam",
+  "geometryUnits": "meters",
+  "palette": "#f5f5f7"
+}
