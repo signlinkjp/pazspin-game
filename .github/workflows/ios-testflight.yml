@@ -1,0 +1,42 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      signing:
+        type: choice
+        options: [manual, automatic]
+        default: manual
+      build_number:
+        required: false
+      upload:
+        type: choice
+        options: ["no", "yes"]
+        default: "no"
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, sign and export
+        env:
+          SIGNING: ${{ inputs.signing }}
+          BUILD_NUMBER_INPUT: ${{ inputs.build_number }}
+          UPLOAD: ${{ inputs.upload }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_NAME: ${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: bash tools/ci-build.sh
+      - name: Keep the IPA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pazspin-ipa
+          path: ${{ runner.temp }}/ipa/*.ipa
+          if-no-files-found: warn
+          retention-days: 14
