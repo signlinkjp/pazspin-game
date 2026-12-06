@@ -1,5 +1,5 @@
 import * as THREE from './three.module.min.js';
-import {CHARACTERS,DESCRIPTION} from './world-data.js';
+import {CHARACTERS,DESCRIPTION} from './world-data.js?v=2';
 import {readCollection,reveal} from './world-collection.js';
 const $=id=>document.getElementById(id),low=()=>document.body.classList.contains('reduced');
 const bright=(c,n=.25)=>new THREE.Color(c).lerp(new THREE.Color('#ffffff'),n);
@@ -15,13 +15,13 @@ function character(d,recipe){const g=new THREE.Group(),c=d.color,accent=bright(c
 // Short horizontal rounded feet are visible from the front.
 ball(g,bright(c,.18),-.19,.105,.08,.17,.083,.12);ball(g,bright(c,.18),.19,.105,.08,.17,.083,.12);
 if(['K','Q','C','k','q'].includes(d.id)){cylinder(g,'#ffe48b',0,1.16,0,.28,.09);for(let i=-1;i<=1;i++)cone(g,'#ffd064',i*.19,1.3,0,.11,.23,5)}
-else if(['J','j'].includes(d.id)){cone(g,'#4acf80',-.15,1.16,0,.24,.34);ball(g,'#fff1ae',-.15,1.34,0,.05)}
+else if(['J','j'].includes(d.id)){cone(g,d.id==='j'?'#e9e9f0':'#4acf80',-.15,1.16,0,.24,.34);ball(g,'#fff1ae',-.15,1.34,0,.05)}
 else if(['X','x'].includes(d.id)){for(let i of [-1,1]){cone(g,i<0?'#c77fff':'#ffc970',i*.17,1.2,0,.14,.36);ball(g,'#ffe899',i*.17,1.38,0,.055)}}
 else if(['T','t'].includes(d.id)){cone(g,'#5ae0e3',0,1.21,0,.26,.4);ball(g,'#fff1bd',0,1.43,0,.08)}
 else if(['S'].includes(d.id)){cone(g,'#ffd354',0,1.18,0,.25,.29,5);ball(g,'#fff6b0',0,1.36,0,.05)}
 else{cone(g,'#75bfff',0,1.16,0,.24,.26,5);ball(g,'#fff8be',0,1.31,0,.05)}
 if(recipe.accessory==='mirror'){torus(g,'#b4f8ff',.42,.67,.32,.16);ball(g,'#ddffff',.42,.67,.32,.10,.13,.02)}
-if(recipe.accessory==='horizontal wind'){box(g,'#fff3b8',0,.5,.38,.5,.045,.04);cone(g,'#fff3b8',.29,.5,.38,.1,.16,3).rotation.z=-Math.PI/2}
+if(recipe.accessory==='horizontal wind'){box(g,'#fff3c6',0,.5,.38,.5,.045,.04);cone(g,'#fff3c6',.29,.5,.38,.1,.16,3).rotation.z=-Math.PI/2}
 if(recipe.accessory==='vertical beam'){box(g,'#fff3c6',.32,.62,.15,.045,.5,.05);cone(g,'#fff3c6',.32,.91,.15,.09,.16,3)}
 if(recipe.accessory==='bomb'){ball(g,'#29213c',.33,.51,.32,.17);cone(g,'#fff1ab',.33,.72,.32,.055,.12)}
 if(recipe.accessory==='rainbow card'){for(let i=0;i<4;i++)torus(g,['#ffda73','#ff79bd','#8ce7ff','#b7ffac'][i],0,.58,.39,.17+i*.045)}

@@ -9,11 +9,11 @@ export const CHARACTERS=[
  ['T','スティック','STICK','#53d1dc','✦','最初から解放','Available from the start'],
  ['C','クラウン','CROWN','#e9a546','♛','最初から解放','Available from the start'],
  ['a','ミラピー','MIRAPY','#3986ed','◇','AAAを初成立','First AAA win'],
- ['j','ヨコピー','YOKOPY','#49bd66','↔','JJJを初成立','First JJJ win'],
+ ['j','ヨコピー','YOKOPY','#f5f5f7','↔','JJJを初成立','First JJJ win'],
  ['q','タテピー','TATEPY','#f5f5f7','↕','QQQを初成立','First QQQ win'],
  ['k','ボンピー','BONPY','#22232b','✹','KKKを初成立','First KKK win'],
  ['x','ジョーピー','JOPY','#9662dc','✷','JOKER×3を初成立','First triple JOKER win'],
  ['t','スティッピー','STICKPY','#53d1dc','✦','STICK×3を初成立','First triple STICK win']
 ].map(([id,ja,en,color,mark,unlockJa,unlockEn],i)=>({id,ja,en,color,mark,unlockJa,unlockEn,special:i>=8,slot:i}));
 export const SPECIAL_ROLE={A:'a',J:'j',Q:'q',K:'k',X:'x',T:'t'};
-export const DESCRIPTION={a:['通常Aをすべて消去','Clear all normal A tiles'],j:['自身の横一列を消去','Clear its row'],q:['自身の縦一列を消去','Clear its column'],k:['周囲3×3マスを消去','Clear a 3×3 area'],x:['選んだ通常1種類を全消去','Clear a chosen normal type'],t:['通常1マスを好きな種類へ変換','Convert one normal tile']};
+export const DESCRIPTION={a:['通常Aをすべて消去','Clear all normal A tiles'],j:['自身の横一列を消去','Clear its row'],q:['自身の縦一列を消去','Clear its column'],k:['周囲3×3マスを消去','Clear a 3×3 area'],x:['選んだ通常1種類を全消去','Clear a chosen normal type'],t:['タップしたブロックの種類に変身','Become the tapped tile type']};
