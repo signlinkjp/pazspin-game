@@ -37,6 +37,12 @@ if [ "$SIGNING" = "manual" ] && [ -n "${IOS_DIST_CERT_P12_BASE64:-}" ]; then
   security set-keychain-settings -lut 21600 "$KEYCHAIN"
   security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
   echo "$IOS_DIST_CERT_P12_BASE64" | base64 -d > "$RUNNER_TEMP/distribution.p12"
+  P12_SHA=$(shasum -a 256 "$RUNNER_TEMP/distribution.p12" | awk '{print $1}')
+  echo "distribution p12 sha256: $P12_SHA"
+  # The approved Apple Distribution certificate 9NQH4S4YRU (Tomoaki Shimabukuro).
+  if [ "$P12_SHA" != "53773c008698b5245914a7264d8ada293a6e9396ca63fba0de9908b275635183" ]; then
+    echo "error: IOS_DIST_CERT_P12_BASE64 does not match the approved certificate"; exit 1
+  fi
   security import "$RUNNER_TEMP/distribution.p12" -k "$KEYCHAIN" -P "$IOS_DIST_CERT_PASSWORD" \
     -T /usr/bin/codesign -T /usr/bin/security
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
