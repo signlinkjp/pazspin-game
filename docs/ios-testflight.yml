@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
     inputs:
       signing:
-        description: Signing style
         type: choice
         options: [manual, automatic]
         default: manual
@@ -12,14 +11,9 @@ on:
         description: Build number (empty = run + 100)
         required: false
       upload:
-        description: Upload to TestFlight
         type: choice
         options: ["no", "yes"]
         default: "no"
-
-concurrency:
-  group: ios-testflight
-  cancel-in-progress: false
 
 jobs:
   build:
