@@ -50,4 +50,24 @@ CI は GitHub Actions → `iOS TestFlight` → Run workflow。
 ## 検証
 
 `Pazspin/www/index.html` を実ブラウザ（Chromium 390×844 / 844×390 / 320×568 / 375×667）で
-`file://` から直接開いて確認済み。詳細は `acceptance-report.md`。
+`file://` から直接開いて確認済み（HTTP 35 項目・file:// 37 項目すべて PASS）。
+CI Run 47590117330 で署名済み IPA まで確認済み。画面は `docs/screens/`、
+詳細は `acceptance-report.md`。
+
+> `web/assets/world/models/` には `A.json` と `a.json` のように大文字小文字だけが違う
+> ファイル名があるため、case-insensitive な macOS 上で `tools/build-bundle.py` を
+> 実行すると 7 体ぶんのモデルが欠ける。**再生成は Linux/CI で行うこと**（コミット済みの
+> `Pazspin/www` は 14 体すべて入っている）。
+
+## App Store Connect 登録（トモアキさんの操作）
+
+| 項目 | 値 |
+|---|---|
+| プラットフォーム | iOS |
+| 名前 | `PAZSPIN!!`（候補: パズスピ‼️） |
+| プライマリ言語 | 日本語 |
+| バンドルID | `jp.signlink.Pazspin` |
+| SKU | `PAZSPIN001` |
+| ユーザアクセス | フルアクセス |
+
+登録後、Actions → `iOS TestFlight` → Run workflow（`signing=manual` / `upload=yes` / ビルド番号 1）。
