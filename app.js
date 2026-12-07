@@ -13,8 +13,9 @@ words.ja.haptics='バイブレーション';words.en.haptics='Vibration';words.j
 const defaults={haptics:true,lang:'ja',showChain:true,sfx:true,bgm:true,motion:matchMedia('(prefers-reduced-motion: reduce)').matches,font:'normal'};
 let settings={...defaults,...JSON.parse(localStorage.getItem('ps-settings')||'{}')};delete settings.dragTime;
 let state=null,selected=null,drag=null,busy=false,spinRunning=false,visualBoard=null,activeEffect=null,wandIndex=null,lastWins=[],autoTimer=null,finished=false,spawned=new Set(),choice=null;
-const specialColors={k:'#22232b',j:'#f5f5f7',q:'#f5f5f7'};
-const roleColors={A:'#36b9ff',J:'#77ec41',Q:'#ff66ba',K:'#ff5656',X:'#bd76ff',S:'#ffcf37',T:'#47e6ee',C:'#ffab36'};
+const specialColors={k:'#22232b',j:'#f5f5f7',q:'#f5f5f7',t:'#ffd23f'};
+// v0.2.8 rev3: STICK is yellow, SEVEN is the rainbow character.
+const roleColors={A:'#36b9ff',J:'#77ec41',Q:'#ff66ba',K:'#ff5656',X:'#bd76ff',S:'#ff7bd5',T:'#ffcf24',C:'#ffab36'};
 const hapticPatterns={match:18,chain:[20,35,30],special:[35,40,35],win:[35,50,35],bonus:[45,45,55],rare:[60,50,80,50,100],jackpot:[90,65,90,65,160]};
 let hapticUntil=0,hapticPriority=0,celebrationTimer=null;
 function hasHaptics(){return typeof navigator.vibrate==='function'||!!globalThis.webkit?.messageHandlers?.pazspinHaptic}
@@ -52,7 +53,7 @@ function renderHelp(){
  const note=document.createElement('p');note.textContent=ja?'8連鎖でボンピー、同一段階に独立4グループでヨコピーかタテピー。各1操作につきそれぞれ最大1体。特殊パズピーはタップで発動し、時間回復の対象外です。範囲内の別の特殊パズピーは誘爆せず消えます。ジョーピーは本体をタップした後、消したい通常ブロックを直接タップ。スティッピーは本体をタップした後、変身したい種類のブロックをタップするとその種類に変化。どちらも同じ特殊パズピーをもう一度タップすると解除。確認ダイアログは出ません。オートスピンは開始時ONで、同じボタンでON/OFFを切替。スティッピーの連鎖はスピン対象、その他の特殊消去は対象外。時間切れ後は新規操作・抽選を停止し、残り保留は1回300ptに換算。回転中の1スピンは得点のみ確定し、未使用特殊報酬は終了時に失効します。設定・ヘルプ・バックグラウンド中は時計を停止します。':'Eight waves grant BONPY; four independent groups in one wave grant YOKOPY or TATEPY, at most one each per move. Tap a special tile to activate it. Others in its area vanish without chaining abilities. Tap JOPY, then tap a normal tile directly to clear that type. Tap STICKPY, then tap a tile of the type you want to become. Tapping the same special again cancels. No confirmation dialogs. Auto spin starts ON; toggle with one button. STICKPY cascades earn credits, other special effects do not. Special abilities do not add time. At time-up, no new moves or spins; remaining credits convert to 300 points each, the active spin settles points only, and unused specials expire. The clock pauses in settings, help, and background.';body.append(note);const odds=document.createElement('p');odds.textContent=ja?'1回の抽選でいずれかの役が成立する確率：23.00%。777・JOKER×3は各0.50%。FEVERは次の通常交換3回までの消去得点が3倍（特殊消去も対象）。スロットの直接得点・時間・クレジットは倍率対象外。再当選で残り3回に更新。':'Chance of any winning line: 23.00% per spin. 777 and triple JOKER: 0.50% each. FEVER triples tile-clear points (including special clears) until three successful normal swaps are completed. Slot points, time and credits are unchanged. A repeat win refreshes to three swaps.';body.append(odds);const jp=document.createElement('p');jp.textContent=ja?'777の累積成立3回ごとにJACKPOT＋50,000pt。通常の20,000ptとは別に加算。ゲームをまたいで保存し、時間延長はありません。':'Every third saved 777 win awards 50,000 extra points, in addition to the regular 20,000. Progress persists across games; no extra time.';body.append(jp)
 }
 for(const id of ['homeHelp','settingsHelp'])$(id).onclick=()=>{tickClock();$('helpModal').classList.remove('hidden');startMusic();stopEffects()};$('closeHelp').onclick=()=>{clockLast=performance.now();$('helpModal').classList.add('hidden');startMusic();if(spinRunning)startReel();endCheck();scheduleAutoSpin()};
-function asset(id,reel=false){if(isSpecial(id)){const e=document.createElement('img');e.className='portrait special-art';e.src='assets/special/'+SPECIAL[id].toLowerCase()+'.webp';e.alt=names[id];return e}const e=document.createElement('div');e.className='portrait';const [x,y]=(reel?pos8:pos5)[id];e.style.setProperty('--x',x+'%');e.style.setProperty('--y',y+'%');return e}
+function asset(id,reel=false){if(isSpecial(id)){const e=document.createElement('img');e.className='portrait special-art';e.src='assets/special/'+SPECIAL[id].toLowerCase()+'.webp?v=3';e.alt=names[id];return e}const e=document.createElement('div');e.className='portrait';const [x,y]=(reel?pos8:pos5)[id];e.style.setProperty('--x',x+'%');e.style.setProperty('--y',y+'%');return e}
 function render(includeBoard=true){if(!state)return;const jc=readCollection(),progress=jc.sevenCount%3;$('jackProgress').textContent=progress+'/3';$('homeJackpot').textContent='JACKPOT  '+progress+' / 3  ·  +50,000 pt';$('score').textContent=Math.floor(state.score).toLocaleString();renderClock();$('best').textContent=(+localStorage.getItem('ps-timed-best-v1')||0).toLocaleString();$('spins').innerHTML=state.spins+'<span>/'+cfg.board.spinCap+'</span>';$('fever').textContent=state.fever;$('gaugeText').textContent=(state.lastChain||0)+(settings.lang==='ja'?'連鎖':' chain')+' · +'+(state.lastCredit||0)+' · '+'TIME +'+(state.lastRecovery||0)+'s';$('gaugeFill').style.width=(Math.min(cfg.board.creditEvery,state.lastChain||0)/cfg.board.creditEvery*100)+'%';$('autoBtn').setAttribute('aria-pressed',String(!!state.autoSpin));$('autoBtn').setAttribute('aria-label',(settings.lang==='ja'?'オートスピン':'Auto spin')+' '+(state.autoSpin?'ON':'OFF'));$('autoBtn').querySelector('span').textContent=settings.lang==='ja'?'オート':'AUTO';$('autoState').textContent=state.autoSpin?'ON':'OFF';document.body.classList.toggle('fever-on',state.fever>0);if(includeBoard)renderBoard();renderReels()}
 function renderBoard(){const e=$('board');e.replaceChildren();(visualBoard||state.board).forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.className='tile'+(selected===i?' selected':'')+(isSpecial(s)?' special-tile':'')+(spawned.has(i)?' special-spawn':'');b.dataset.index=i;b.dataset.symbol=s;b.dataset.mark=({a:'A',j:'↔',q:'↕',k:'✦',x:'★',t:'✧'})[s]||s;b.setAttribute('role','gridcell');b.setAttribute('aria-label',(Math.floor(i/6)+1)+'行 '+(i%6+1)+'列 '+names[s]);b.append(asset(s));e.append(b)})}
 function renderReels(){const e=$('reels');e.replaceChildren();for(let c=0;c<3;c++){const col=document.createElement('div');col.className='reel';for(let row=0;row<3;row++){const i=row*3+c,s=state.reel[i];const cell=document.createElement('div');cell.className='slot'+(row===1?' center':'')+(lastWins.some(w=>cfg.lines.five[w.line].includes(i))?' winning':'');cell.dataset.symbol=s;cell.append(asset(s,true));col.append(cell)}e.append(col)}if(lastWins.length)drawWinLines(e,lastWins)}
@@ -75,6 +76,7 @@ function addPoints(n){state.score+=n;const best=Math.max(+localStorage.getItem('
 function sanitizeBoard(){if(!hasMove(state.board,6)&&state.remainingMs>0){state.board=shuffleNormals(state.board,6);tell(t('shuffle'))}}
 // Commit the whole board transaction before animation so spin saves never capture an intermediate board.
 async function resolve(first=null,source='move'){
+ const swept=sweepUsed;sweepUsed=false;
  const c=cascade(state.board,6,SYMBOLS,Math.random,first),fever=state.fever>0;
  const eligible=source==='move'||source==='wand';let earned=0,lost=0,points=0,recovered=0;
  if(eligible){state.lastChain=c.overflow?0:c.waves.length;state.lastCredit=0;state.lastRecovery=0}
@@ -90,7 +92,7 @@ async function resolve(first=null,source='move'){
  if(source==='move'&&state.fever>0){state.fever--;if(!state.fever)startMusic()}
  persist();
  if(!c.overflow&&c.waves.length)haptic(source==='effect'||source==='wand'?'special':c.waves.length>=5?'chain':'match');
- if(!c.overflow&&!settings.motion){if(source==='effect'&&c.waves.length){visualBoard=c.waves[0].board;renderBoard();for(const idx of c.waves[0].indices)$('board').children[idx]?.classList.add('effect-glow');await wait(500)}for(let wave=0;wave<c.waves.length;wave++){
+ if(!c.overflow&&!settings.motion){if(swept&&source==='effect'&&c.waves.length){visualBoard=c.waves[1]?.board||state.board;renderBoard();await wait(90)}else if(source==='effect'&&c.waves.length){visualBoard=c.waves[0].board;renderBoard();for(const idx of c.waves[0].indices)$('board').children[idx]?.classList.add('effect-glow');await wait(500)}for(let wave=swept&&source==='effect'?1:0;wave<c.waves.length;wave++){
   play('chain'+Math.min(8,wave+1));visualBoard=c.waves[wave].board;renderBoard();tell(t('chain')+' '+(wave+1)+'! · +'+scoreWaves(c.waves.slice(0,wave+1),cfg.score,fever).toLocaleString()+'pt');drawMatchLines(c.waves[wave]);for(const idx of c.waves[wave].indices)$('board').children[idx]?.classList.add('removing');await wait(300);
   visualBoard=c.waves[wave+1]?.board||state.board;renderBoard();play('drop');await wait(145);
  }}
@@ -99,10 +101,68 @@ async function resolve(first=null,source='move'){
  if(c.waves.length&&!c.overflow){let msg=(c.waves.length>=2?t('chain')+' '+c.waves.length+'! · ':'')+'+'+points.toLocaleString()+'pt';if(earned){msg+=' · SPIN +'+earned;play('credit')}if(recovered){msg+=' · '+'TIME +'+recovered+'s';play('recover')}if(lost)msg+=' · +'+(lost*(cfg.special?.overflowPoints??300))+'pt';tell(msg)}
  render();if(!settings.motion&&c.waves.length>1)await wait(220);
 }
+// v0.2.8 rev3 — TATEPY / YOKOPY carry their line away: the character runs down the
+// column (or across the row), the blocks ahead of it are swept along, the ones
+// behind collapse into it, and it pops at the far end. Motion only; the board
+// transaction is committed before the animation by resolve().
+let sweepUsed=false;
+const sweepStyles={j:{ux:1,uy:0,color:'#ffc2ea'},q:{ux:0,uy:1,color:'#9ef2ff'}};
+function sweepSpin(kind){return kind==='q'?16:-16}
+async function lineSweep(kind,index){
+ const board=$('board'),tiles=[...board.children],n=6;
+ if(tiles.length<n*n||!tiles[index])return false;
+ const row=Math.floor(index/n),col=index%n;
+ const cells=kind==='q'?Array.from({length:n},(_,y)=>y*n+col):Array.from({length:n},(_,x)=>row*n+x);
+ const br=board.getBoundingClientRect(),pos=i=>{const r=tiles[i].getBoundingClientRect();return{x:r.left-br.left,y:r.top-br.top,w:r.width,h:r.height}};
+ const p0=pos(cells[0]),p1=pos(cells[n-1]),start=pos(index);
+ const {ux,uy,color}=sweepStyles[kind];
+ const step=(kind==='q'?p1.y-p0.y:p1.x-p0.x)/(n-1);
+ const ri=Math.max(0,cells.indexOf(index)),pre=cells.slice(0,ri),post=cells.slice(ri+1);
+ const travel=post.length*step,travelDur=post.length?Math.max(150,post.length*55):0,popDur=170;
+ const layer=document.createElement('div');layer.className='sweep-layer';layer.style.setProperty('--sweep-color',color);board.append(layer);
+ const endAt=Math.max(pre.length?(pre.length-1)*32+170:0,40+travelDur+popDur)+40;
+ const art=tiles[index].querySelector('.special-art');
+ const runner=document.createElement('div');runner.className='sweep-runner '+(kind==='j'?'h':'v');
+ runner.style.cssText=`left:${start.x}px;top:${start.y}px;width:${p0.w}px;height:${p0.h}px;--tx:${ux*travel}px;--ty:${uy*travel}px;--dur:${travelDur}ms`;
+ const inner=document.createElement('div');inner.className='sweep-runner-in';
+ if(art)inner.append(art.cloneNode());
+ runner.append(inner);layer.append(runner);
+ const hide=[...pre,...post,index];
+ for(const i of hide)tiles[i].style.visibility='hidden';
+ const carry=i=>{
+  const r=pos(i),d=document.createElement('div'),pt=tiles[i].querySelector('.special-art');
+  d.className='sweep-cell'+(pt?' special-cell':'');
+  d.style.cssText=`left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
+  if(pt){const img=document.createElement('img');img.src=pt.getAttribute('src');img.alt='';d.append(img)}
+  else{const f=document.createElement('i');f.className='sweep-face';const p=tiles[i].querySelector('.portrait');if(p){f.style.backgroundPosition=p.style.getPropertyValue('--x')+' '+p.style.getPropertyValue('--y')}d.append(f)}
+  layer.append(d);return d;
+ };
+ for(const [k,ci] of pre.entries()){
+  const c=carry(ci),d=(ri-k)*step;
+  c.style.setProperty('--tx',ux*d+'px');c.style.setProperty('--ty',uy*d+'px');c.style.setProperty('--delay',(ri-1-k)*32+'ms');
+  c.classList.add('sweep-collapse');
+ }
+ if(travel)for(const [k,ci] of post.entries()){
+  const c=carry(ci),d=step*(post.length-k)*.95;
+  c.style.setProperty('--tx',ux*d+'px');c.style.setProperty('--ty',uy*d+'px');c.style.setProperty('--spin',sweepSpin(kind)+'deg');
+  c.style.setProperty('--delay',(40+(k+.4)*(travelDur/post.length))+'ms');
+  c.classList.add('sweep-carry');
+ }
+ const ring=document.createElement('b');ring.className='sweep-ring';
+ ring.style.cssText=`left:${start.x+ux*travel}px;top:${start.y+uy*travel}px;width:${p0.w}px;height:${p0.h}px;--dur:${travelDur}ms`;
+ layer.append(ring);
+ await wait(endAt);
+ layer.remove();
+ for(const i of hide)if(tiles[i])tiles[i].style.visibility='';
+ return true;
+}
 async function exchange(i,j){if(!playable()||busy||choice||isSpecial(state.board[i])||isSpecial(state.board[j])||i===j||i<0||j<0)return;const candidate=swap(state.board,i,j);if(!matches(candidate,6).length){tell(t('invalid'));selected=null;render();play('invalid');endCheck();return}busy=true;state.board=candidate;selected=null;render();play('swap');await resolve(null,'move');busy=false;persist();render();endCheck()}
 // Every special fires with no confirmation step. Target types fire on the very next tap; tapping the same special again cancels.
 function beginSpecial(index){if(!playable()||busy||drag||!isSpecial(state.board[index]))return;const kind=state.board[index];if(kind==='x'&&!state.board.some(s=>SYMBOLS.includes(s))){activateSpecial(index,kind,null);return}if(kind==='t'&&!state.board.some(s=>SYMBOLS.includes(s))){state.board[index]='A';persist();render();drainRewards();endCheck();return}if(kind==='x'||kind==='t'){choice={kind,index};selected=index;render();tell(kind==='x'?(settings.lang==='ja'?'ジョーピー：消したい通常ブロックをタップ':'JOPY: tap a normal tile to clear its type'):(settings.lang==='ja'?'スティッピー：変身したい種類のブロックをタップ':'STICKPY: tap the tile of the type you want'));return}activateSpecial(index,kind)}
-async function activateSpecial(index,kind,target=null){if(!playable()||busy||state.board[index]!==kind)return;choice=null;selected=null;let cells=effectCells(state.board,kind,index,6,target);if(kind==='t')return;busy=true;state.board[index]=kind;renderBoard();for(const i of cells)$('board').children[i]?.classList.add('effect-glow');play(({a:'mirapy',j:'yokopy',q:'tatepy',k:'bonpy',x:'jopy'})[kind]);await resolve([...new Set(cells)],'effect');busy=false;persist();render();drainRewards();endCheck()}
+async function activateSpecial(index,kind,target=null){if(!playable()||busy||state.board[index]!==kind)return;choice=null;selected=null;let cells=effectCells(state.board,kind,index,6,target);if(kind==='t')return;busy=true;state.board[index]=kind;renderBoard();
+ if((kind==='j'||kind==='q')&&!settings.motion){sweepUsed=await lineSweep(kind,index)}
+ else{sweepUsed=false;for(const i of cells)$('board').children[i]?.classList.add('effect-glow')}
+ play(({a:'mirapy',j:'yokopy',q:'tatepy',k:'bonpy',x:'jopy'})[kind]);await resolve([...new Set(cells)],'effect');busy=false;persist();render();drainRewards();endCheck()}
 async function stickTransform(index,type){if(!playable()||busy||state.board[index]!=='t')return;choice=null;selected=null;busy=true;state.board[index]=type;render();play('stickpy');await resolve(null,'wand');busy=false;if(!state.lastChain)tell(t('ready'));persist();render();drainRewards();endCheck()}
 function boardTarget(i){if(!playable()||busy)return;const s=state.board[i];if(choice){const c=choice.index,kind=choice.kind;if(i===c){choice=null;selected=null;render();tell(t('ready'));endCheck();return}if(kind==='x'&&SYMBOLS.includes(s)){activateSpecial(c,'x',s);return}if(kind==='t'&&SYMBOLS.includes(s)){stickTransform(c,s);return}choice=null;selected=null;if(isSpecial(s)){beginSpecial(i);return}render();tell(t('ready'));endCheck();return}if(isSpecial(s)){beginSpecial(i);return}if(selected===null){selected=i;renderBoard()}else if(selected===i){selected=null;renderBoard()}else{const from=selected;exchange(from,i)}}
 
@@ -145,7 +205,7 @@ $('board').addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)re
 $('board').addEventListener('pointerup',e=>{if(!drag||drag.id!==e.pointerId)return;const d=drag;drag=null;clearDragMarks();const moved=d.moved||Math.hypot(e.clientX-d.x,e.clientY-d.y)>8;if(moved){const to=pointerIndex(e);if(to!==null&&to!==d.from&&!choice&&!isSpecial(state.board[d.from])&&!isSpecial(state.board[to]))exchange(d.from,to);else{if(!choice)selected=null;renderBoard()}}else boardTarget(d.from);endCheck()});
 function cancelDrag(e){if(!drag||e.pointerId!==drag.id)return;drag=null;clearDragMarks();if(!choice)selected=null;renderBoard();endCheck()}
 $('board').addEventListener('pointercancel',cancelDrag);$('board').addEventListener('lostpointercapture',cancelDrag);
-$('worldBtn').onclick=async()=>{tickClock();stopMusic();stopEffects();const mod=await import('./world.js?v=2');await mod.openWorld();};window.addEventListener('pazpy-world-close',()=>{clockLast=performance.now();startMusic();if(spinRunning)startReel();endCheck();scheduleAutoSpin()});$('autoBtn').onclick=()=>{if(!playable())return;state.autoSpin=!state.autoSpin;if(!state.autoSpin&&autoTimer){clearTimeout(autoTimer);autoTimer=null}persist();render(!drag);scheduleAutoSpin()};function openSettings(){tickClock();$('settingsModal').classList.remove('hidden');stopMusic();stopEffects()}$('settingsBtn').onclick=()=>{if(finished||state.remainingMs<=0)return;openSettings()};$('homeSettings').onclick=openSettings;$('closeSettings').onclick=()=>{clockLast=performance.now();$('settingsModal').classList.add('hidden');startMusic();if(spinRunning)startReel();endCheck();scheduleAutoSpin()};for(const k of Object.keys(defaults)){const el=$(k);if(el)el.onchange=()=>{settings[k]=el.type==='checkbox'?el.checked:el.value;saveSettings()}}$('resetBtn').onclick=()=>{if(busy||state.pendingSpin)return;newGame();$('settingsModal').classList.add('hidden');startMusic()};$('resultHome').onclick=()=>{if(!finished)return;clearCelebration();stopHaptic();stopEffects();$('resultModal').classList.add('hidden');$('modal').classList.remove('hidden');$('resumeBtn').hidden=true;lastWins=[];render();startMusic()};$('newBtn').onclick=newGame;$('againBtn').onclick=newGame;$('resumeBtn').onclick=()=>{state.autoSpin=true;persist();clockLast=performance.now();$('modal').classList.add('hidden');render();startMusic();if(state.pendingSpin)finishSpin();drainRewards();endCheck()};
+$('worldBtn').onclick=async()=>{tickClock();stopMusic();stopEffects();const mod=await import('./world.js?v=3');await mod.openWorld();};window.addEventListener('pazpy-world-close',()=>{clockLast=performance.now();startMusic();if(spinRunning)startReel();endCheck();scheduleAutoSpin()});$('autoBtn').onclick=()=>{if(!playable())return;state.autoSpin=!state.autoSpin;if(!state.autoSpin&&autoTimer){clearTimeout(autoTimer);autoTimer=null}persist();render(!drag);scheduleAutoSpin()};function openSettings(){tickClock();$('settingsModal').classList.remove('hidden');stopMusic();stopEffects()}$('settingsBtn').onclick=()=>{if(finished||state.remainingMs<=0)return;openSettings()};$('homeSettings').onclick=openSettings;$('closeSettings').onclick=()=>{clockLast=performance.now();$('settingsModal').classList.add('hidden');startMusic();if(spinRunning)startReel();endCheck();scheduleAutoSpin()};for(const k of Object.keys(defaults)){const el=$(k);if(el)el.onchange=()=>{settings[k]=el.type==='checkbox'?el.checked:el.value;saveSettings()}}$('resetBtn').onclick=()=>{if(busy||state.pendingSpin)return;newGame();$('settingsModal').classList.add('hidden');startMusic()};$('resultHome').onclick=()=>{if(!finished)return;clearCelebration();stopHaptic();stopEffects();$('resultModal').classList.add('hidden');$('modal').classList.remove('hidden');$('resumeBtn').hidden=true;lastWins=[];render();startMusic()};$('newBtn').onclick=newGame;$('againBtn').onclick=newGame;$('resumeBtn').onclick=()=>{state.autoSpin=true;persist();clockLast=performance.now();$('modal').classList.add('hidden');render();startMusic();if(state.pendingSpin)finishSpin();drainRewards();endCheck()};
 async function share(){const text=t('shareText').replace('{score}',state?.score?.toLocaleString()||'0');if(navigator.share){try{await navigator.share({text,url:location.href})}catch{}}else{try{await navigator.clipboard.writeText(text+' '+location.href);tell(settings.lang==='ja'?'コピーしました':'Copied')}catch{tell(text)}}}$('shareBtn').onclick=share;$('resultShare').onclick=share;
 for(const s of SYMBOLS){const hero=document.createElement('div');hero.className='hero';hero.style.setProperty('--x',pos5[s][0]+'%');hero.style.setProperty('--y',pos5[s][1]+'%');$('heroes').append(hero)}
 let fitFrame=null;

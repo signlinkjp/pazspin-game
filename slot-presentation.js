@@ -1,5 +1,5 @@
 // Presentation only: no draws, credits, rewards, or scoring are performed here.
-export const WIN_COLORS={A:'#4aa8ff',J:'#55dc74',Q:'#ff76bd',K:'#ff6663',X:'#b788ff',S:'#ffda54',T:'#70ebed',C:'#ffad58'};
+export const WIN_COLORS={A:'#4aa8ff',J:'#55dc74',Q:'#ff76bd',K:'#ff6663',X:'#b788ff',S:'#ff7bd5',T:'#ffcf24',C:'#ffad58'};
 export const WIN_REWARDS={
  A:{title:'MIRAPY GET!',ja:'A全消去',en:'Clear all A'},
  J:{title:'YOKOPY GET!',ja:'横一列消去',en:'Clear row'},
