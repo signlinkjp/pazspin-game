@@ -8,5 +8,6 @@
   "hat": "jester",
   "accessory": null,
   "geometryUnits": "meters",
-  "palette": "#9662dc"
+  "palette": "#c07bff",
+  "paletteNote": "rainbow gradient body, purple jester hat"
 }

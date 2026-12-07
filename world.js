@@ -1,5 +1,5 @@
 import * as THREE from './three.module.min.js';
-import {CHARACTERS,DESCRIPTION} from './world-data.js?v=3';
+import {CHARACTERS,DESCRIPTION} from './world-data.js?v=4';
 import {readCollection,reveal} from './world-collection.js';
 const $=id=>document.getElementById(id),low=()=>document.body.classList.contains('reduced');
 const bright=(c,n=.25)=>new THREE.Color(c).lerp(new THREE.Color('#ffffff'),n);
@@ -14,10 +14,11 @@ function box(parent,color,x,y,z,w,h,d){return mesh(new THREE.BoxGeometry(w,h,d),
 function cone(parent,color,x,y,z,r,h,edges=7){return mesh(new THREE.ConeGeometry(r,h,edges),material(color),parent,[x,y,z])}
 function cylinder(parent,color,x,y,z,r,h,r2=r){return mesh(new THREE.CylinderGeometry(r2,r,h,12),material(color),parent,[x,y,z])}
 function torus(parent,color,x,y,z,r=.15){return mesh(new THREE.TorusGeometry(r,.028,6,12),material(color),parent,[x,y,z]);}
-function character(d,recipe){const g=new THREE.Group(),c=d.color,accent=bright(c,.5);g.userData.character=d;const body=ball(g,c,0,.51,0,.38,.41,.33),head=ball(g,accent,0,.83,.015,.31,.3,.29);if(d.id==='S'){rainbowBall(body);rainbowBall(head)}ball(g,'#262044',-.115,.86,.269,.034,.043,.018);ball(g,'#262044',.115,.86,.269,.034,.043,.018);ball(g,'#eaafcc',-.205,.75,.24,.055,.025,.014);ball(g,'#eaafcc',.205,.75,.24,.055,.025,.014);ball(g,accent,-.38,.51,.04,.084);ball(g,accent,.38,.51,.04,.084);
+function character(d,recipe){const g=new THREE.Group(),c=d.color,accent=bright(c,.5);g.userData.character=d;const body=ball(g,c,0,.51,0,.38,.41,.33),head=ball(g,accent,0,.83,.015,.31,.3,.29);if(d.id==='S'||d.id==='X'){rainbowBall(body);rainbowBall(head)}ball(g,'#262044',-.115,.86,.269,.034,.043,.018);ball(g,'#262044',.115,.86,.269,.034,.043,.018);ball(g,'#eaafcc',-.205,.75,.24,.055,.025,.014);ball(g,'#eaafcc',.205,.75,.24,.055,.025,.014);ball(g,accent,-.38,.51,.04,.084);ball(g,accent,.38,.51,.04,.084);
 // Short horizontal rounded feet are visible from the front.
 ball(g,bright(c,.18),-.19,.105,.08,.17,.083,.12);ball(g,bright(c,.18),.19,.105,.08,.17,.083,.12);
-if(['K','Q','C','k','q'].includes(d.id)){cylinder(g,'#ffe48b',0,1.16,0,.28,.09);for(let i=-1;i<=1;i++)cone(g,'#ffd064',i*.19,1.3,0,.11,.23,5)}
+if(['K','Q','k','q'].includes(d.id)){cylinder(g,'#ffe48b',0,1.16,0,.28,.09);for(let i=-1;i<=1;i++)cone(g,'#ffd064',i*.19,1.3,0,.11,.23,5)}
+else if(d.id==='C'){/* パーピン: a clean crownless PAZPY */}
 else if(['J','j'].includes(d.id)){cone(g,d.id==='j'?'#e9e9f0':'#4acf80',-.15,1.16,0,.24,.34);ball(g,'#fff1ae',-.15,1.34,0,.05)}
 else if(['X','x'].includes(d.id)){for(let i of [-1,1]){cone(g,i<0?'#c77fff':'#ffc970',i*.17,1.2,0,.14,.36);ball(g,'#ffe899',i*.17,1.38,0,.055)}}
 else if(['T','t'].includes(d.id)){cone(g,'#ffc93a',0,1.21,0,.26,.4);ball(g,'#fff6c4',0,1.43,0,.08)}
