@@ -1,5 +1,5 @@
 import * as THREE from './three.module.min.js';
-import {CHARACTERS,DESCRIPTION} from './world-data.js?v=4';
+import {CHARACTERS,DESCRIPTION} from './world-data.js?v=5';
 import {readCollection,reveal} from './world-collection.js';
 const $=id=>document.getElementById(id),low=()=>document.body.classList.contains('reduced');
 const bright=(c,n=.25)=>new THREE.Color(c).lerp(new THREE.Color('#ffffff'),n);
