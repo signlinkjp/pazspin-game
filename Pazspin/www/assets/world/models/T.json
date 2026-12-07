@@ -8,5 +8,6 @@
   "hat": "staff",
   "accessory": null,
   "geometryUnits": "meters",
-  "palette": "#53d1dc"
+  "palette": "#ffcb2e",
+  "paletteNote": "yellow body, yellow wizard hat"
 }

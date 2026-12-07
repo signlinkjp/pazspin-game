@@ -19,6 +19,11 @@ struct GameWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
+        // The game's vibration setting posts its patterns to the native side
+        // ("pazspinHaptic"); nothing else is bridged.
+        let controller = WKUserContentController()
+        controller.add(context.coordinator, name: "pazspinHaptic")
+        config.userContentController = controller
         // Sound starts from the game's own tap; nothing plays before a gesture.
         let view = WKWebView(frame: .zero, configuration: config)
         view.isOpaque = false
@@ -40,12 +45,39 @@ struct GameWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             // Bundled game only. Do not let unexpected links navigate the game web view.
             let url = action.request.url
             decisionHandler(url?.isFileURL == true || url?.absoluteString == "about:blank" ? .allow : .cancel)
+        }
+
+        /// Haptic patterns from the game (app.js): match, chain, special, win,
+        /// bonus, rare, jackpot, stop. Settings already filter them in the page.
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard message.name == "pazspinHaptic",
+                  let kind = message.body as? String, kind != "stop" else { return }
+            switch kind {
+            case "match":
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            case "chain", "special":
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            case "win":
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            case "bonus", "rare":
+                let generator = UIImpactFeedbackGenerator(style: .heavy)
+                generator.impactOccurred()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { generator.impactOccurred(intensity: 0.7) }
+            case "jackpot":
+                let generator = UIImpactFeedbackGenerator(style: .heavy)
+                generator.impactOccurred()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { generator.impactOccurred(intensity: 0.85) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            default:
+                break
+            }
         }
     }
 }

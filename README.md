@@ -18,11 +18,25 @@
 
 ## 版
 
-- MARKETING_VERSION `0.2.4` / Build 2（Build 1 は `0.2.3 (1)`）
+- MARKETING_VERSION `0.2.9` / Build 3（Build 2 は `0.2.4`、Build 1 は `0.2.3`）
 - Bundle ID `jp.signlink.Pazspin` / Team `TGBNH8WJV6`
 - 表示名 `パズスピ`（アプリ内の表記は `パズスピ‼️`）
 - iPhone 専用 / iOS 17.0〜 / 縦横対応
 - `ITSAppUsesNonExemptEncryption = NO`（通信なし・独自暗号なし）
+
+## v0.2.9 の取り込み（Build 3 / 初回審査提出）
+
+`gh-pages` `1832b39`（v0.2.9 rev4）を `web/` へそのまま反映した（`diff -rq` 差分0）。
+詳細は `docs/v0.2.9-acceptance.md`。
+
+1. **盤面5種**を ACE / JACK / QUEEN / KING / PURPIN（紫・記号 `P`）に統一し、JOKER はリール専用へ。
+2. **PURPIN**（旧 CROWN）: 王冠を外した紫のキャラ、得点は 3,000（得点のみ）。リールは 31 コマ中 5 つ。
+3. **当選演出**: `slot-presentation.js` を追加し、当選カード・ビーム・紙吹雪を表示（確認モーダルなし）。
+4. **設定に「バイブレーション」**を追加。iOS では `pazspinHaptic` ブリッジで `UIImpactFeedbackGenerator` を鳴らす。
+5. **ホーム設定ボタン**を追加、YOKOPY/TATEPY は白、STICKPY は黄、SEVEN は赤。
+6. スティッピーは「タップしたブロックの種類に変身」、ジョーピーは 2 タップのまま（同じ特殊を再タップで解除）。
+
+`tools/build-bundle.py` は `slot-presentation` の追加と、`?v=6` 付き import の解決に対応した。
 
 ## v0.2.4 の取り込み（v0.2.3 からの差分）
 

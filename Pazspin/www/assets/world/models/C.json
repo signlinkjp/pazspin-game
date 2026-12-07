@@ -5,8 +5,9 @@
   "eyes": "two small dark spheres, no whites",
   "hands": "two small spheres",
   "feet": "two short horizontal capsules",
-  "hat": "crown",
+  "hat": null,
   "accessory": null,
   "geometryUnits": "meters",
-  "palette": "#e9a546"
+  "palette": "#8b2ed6",
+  "paletteNote": "clean purple body, no crown"
 }

@@ -12,5 +12,5 @@ fail(){ echo "error: HOLD: $*" >&2; exit 1; }
 actual=$(shasum -a 256 Pazspin/www/index.html | awk '{print $1}')
 expected=$(cat release-approved.sha256)
 [ "$actual" = "$expected" ] || fail "Candidate changed since approval ($actual)."
-grep -q 'PAZSPIN v0.2.4' Pazspin/www/index.html || fail 'Expected the v0.2.4 bundle.'
+grep -q 'PAZSPIN v0.2.9' Pazspin/www/index.html || fail 'Expected the v0.2.9 bundle.'
 echo "Approval hash matches the bundled game."

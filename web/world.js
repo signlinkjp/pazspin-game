@@ -1,27 +1,31 @@
 import * as THREE from './three.module.min.js';
-import {CHARACTERS,DESCRIPTION} from './world-data.js';
+import {CHARACTERS,DESCRIPTION} from './world-data.js?v=6';
 import {readCollection,reveal} from './world-collection.js';
 const $=id=>document.getElementById(id),low=()=>document.body.classList.contains('reduced');
 const bright=(c,n=.25)=>new THREE.Color(c).lerp(new THREE.Color('#ffffff'),n);
 let trophy,renderer,scene,camera,root,frame,mode='world',active=null,raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2(),models=[],clock=new THREE.Clock(),orbit=0,zoom=1,drag=null,selected=null,saveMusic=null,audio=null;
 function material(color,roughness=.52){return new THREE.MeshStandardMaterial({color,roughness,metalness:.06})}
+// v0.2.8 rev3: the SEVEN wears a rainbow body — a hue-strip texture wrapped twice so the
+// front of the character always shows the full spectrum.
+function rainbowBall(m){const c=document.createElement('canvas');c.width=256;c.height=8;const g=c.getContext('2d');for(let x=0;x<256;x++){g.fillStyle='hsl('+(x/256*360)+',85%,55%)';g.fillRect(x,0,1,8)}const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=THREE.RepeatWrapping;t.repeat.set(2,1);m.material=new THREE.MeshStandardMaterial({map:t,roughness:.5,metalness:.08})}
 function mesh(g,m,parent,pos=[0,0,0],rot=[0,0,0]){const o=new THREE.Mesh(g,m);o.position.set(...pos);o.rotation.set(...rot);o.castShadow=false;o.receiveShadow=true;parent.add(o);return o}
-function ball(parent,color,x,y,z,sx,sy=sx,sz=sx){return mesh(new THREE.SphereGeometry(1,12,9),material(color),parent,[x,y,z]).scale.set(sx,sy,sz)}
+function ball(parent,color,x,y,z,sx,sy=sx,sz=sx){const o=mesh(new THREE.SphereGeometry(1,12,9),material(color),parent,[x,y,z]);o.scale.set(sx,sy,sz);return o}
 function box(parent,color,x,y,z,w,h,d){return mesh(new THREE.BoxGeometry(w,h,d),material(color),parent,[x,y,z])}
 function cone(parent,color,x,y,z,r,h,edges=7){return mesh(new THREE.ConeGeometry(r,h,edges),material(color),parent,[x,y,z])}
 function cylinder(parent,color,x,y,z,r,h,r2=r){return mesh(new THREE.CylinderGeometry(r2,r,h,12),material(color),parent,[x,y,z])}
 function torus(parent,color,x,y,z,r=.15){return mesh(new THREE.TorusGeometry(r,.028,6,12),material(color),parent,[x,y,z]);}
-function character(d,recipe){const g=new THREE.Group(),c=d.color,accent=bright(c,.5);g.userData.character=d;ball(g,c,0,.51,0,.38,.41,.33);ball(g,accent,0,.83,.015,.31,.3,.29);ball(g,'#262044',-.115,.86,.269,.034,.043,.018);ball(g,'#262044',.115,.86,.269,.034,.043,.018);ball(g,'#eaafcc',-.205,.75,.24,.055,.025,.014);ball(g,'#eaafcc',.205,.75,.24,.055,.025,.014);ball(g,accent,-.38,.51,.04,.084);ball(g,accent,.38,.51,.04,.084);
+function character(d,recipe){const g=new THREE.Group(),c=d.color,accent=bright(c,.5);g.userData.character=d;const body=ball(g,c,0,.51,0,.38,.41,.33),head=ball(g,accent,0,.83,.015,.31,.3,.29);if(d.id==='S'||d.id==='X'){rainbowBall(body);rainbowBall(head)}ball(g,'#262044',-.115,.86,.269,.034,.043,.018);ball(g,'#262044',.115,.86,.269,.034,.043,.018);ball(g,'#eaafcc',-.205,.75,.24,.055,.025,.014);ball(g,'#eaafcc',.205,.75,.24,.055,.025,.014);ball(g,accent,-.38,.51,.04,.084);ball(g,accent,.38,.51,.04,.084);
 // Short horizontal rounded feet are visible from the front.
 ball(g,bright(c,.18),-.19,.105,.08,.17,.083,.12);ball(g,bright(c,.18),.19,.105,.08,.17,.083,.12);
-if(['K','Q','C','k','q'].includes(d.id)){cylinder(g,'#ffe48b',0,1.16,0,.28,.09);for(let i=-1;i<=1;i++)cone(g,'#ffd064',i*.19,1.3,0,.11,.23,5)}
-else if(['J','j'].includes(d.id)){cone(g,'#4acf80',-.15,1.16,0,.24,.34);ball(g,'#fff1ae',-.15,1.34,0,.05)}
+if(['K','Q','k','q'].includes(d.id)){cylinder(g,'#ffe48b',0,1.16,0,.28,.09);for(let i=-1;i<=1;i++)cone(g,'#ffd064',i*.19,1.3,0,.11,.23,5)}
+else if(d.id==='C'){/* パーピン: a clean crownless PAZPY */}
+else if(['J','j'].includes(d.id)){cone(g,d.id==='j'?'#e9e9f0':'#4acf80',-.15,1.16,0,.24,.34);ball(g,'#fff1ae',-.15,1.34,0,.05)}
 else if(['X','x'].includes(d.id)){for(let i of [-1,1]){cone(g,i<0?'#c77fff':'#ffc970',i*.17,1.2,0,.14,.36);ball(g,'#ffe899',i*.17,1.38,0,.055)}}
-else if(['T','t'].includes(d.id)){cone(g,'#5ae0e3',0,1.21,0,.26,.4);ball(g,'#fff1bd',0,1.43,0,.08)}
-else if(['S'].includes(d.id)){cone(g,'#ffd354',0,1.18,0,.25,.29,5);ball(g,'#fff6b0',0,1.36,0,.05)}
+else if(['T','t'].includes(d.id)){cone(g,'#ffc93a',0,1.21,0,.26,.4);ball(g,'#fff6c4',0,1.43,0,.08)}
+else if(['S'].includes(d.id)){cone(g,'#e8392f',0,1.18,0,.25,.29,5);cylinder(g,'#ffd94a',0,1.06,0,.19,.05);ball(g,'#ffe98c',0,1.36,0,.05)}
 else{cone(g,'#75bfff',0,1.16,0,.24,.26,5);ball(g,'#fff8be',0,1.31,0,.05)}
 if(recipe.accessory==='mirror'){torus(g,'#b4f8ff',.42,.67,.32,.16);ball(g,'#ddffff',.42,.67,.32,.10,.13,.02)}
-if(recipe.accessory==='horizontal wind'){box(g,'#fff3b8',0,.5,.38,.5,.045,.04);cone(g,'#fff3b8',.29,.5,.38,.1,.16,3).rotation.z=-Math.PI/2}
+if(recipe.accessory==='horizontal wind'){box(g,'#fff3c6',0,.5,.38,.5,.045,.04);cone(g,'#fff3c6',.29,.5,.38,.1,.16,3).rotation.z=-Math.PI/2}
 if(recipe.accessory==='vertical beam'){box(g,'#fff3c6',.32,.62,.15,.045,.5,.05);cone(g,'#fff3c6',.32,.91,.15,.09,.16,3)}
 if(recipe.accessory==='bomb'){ball(g,'#29213c',.33,.51,.32,.17);cone(g,'#fff1ab',.33,.72,.32,.055,.12)}
 if(recipe.accessory==='rainbow card'){for(let i=0;i<4;i++)torus(g,['#ffda73','#ff79bd','#8ce7ff','#b7ffac'][i],0,.58,.39,.17+i*.045)}

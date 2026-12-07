@@ -8,5 +8,6 @@
   "hat": "star",
   "accessory": "wand",
   "geometryUnits": "meters",
-  "palette": "#f7d15a"
+  "palette": "#ffcb2e",
+  "paletteNote": "yellow body, yellow wizard hat"
 }

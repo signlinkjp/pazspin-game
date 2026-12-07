@@ -1,4 +1,4 @@
-export const SYMBOLS=['A','J','Q','K','X'];
+export const SYMBOLS=['A','J','Q','K','C'];
 export const ALL=['A','J','Q','K','X','S','T','C'];
 export const SPECIAL={a:'MIRAPY',j:'YOKOPY',q:'TATEPY',k:'BONPY',x:'JOPY',t:'STICKPY'};
 export const isSpecial=s=>Object.hasOwn(SPECIAL,s);
