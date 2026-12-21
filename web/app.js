@@ -27,7 +27,79 @@ function svgNode(tag,attrs){const e=document.createElementNS(svgNS,tag);for(cons
 function overlayLines(el,cls){const r=el.getBoundingClientRect(),svg=svgNode('svg',{viewBox:`0 0 ${r.width} ${r.height}`,class:cls,'aria-hidden':'true'});el.append(svg);return {svg,r}}
 function center(el,r){const q=el.getBoundingClientRect();return [q.left-r.left+q.width/2,q.top-r.top+q.height/2]}
 function beam(svg,a,b,color){for(const [width,stroke,opacity] of [[9,color,.52],[4,color,1],[1.5,'#fff',.9]])svg.append(svgNode('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke,'stroke-width':width,'stroke-opacity':opacity,'stroke-linecap':'round'}))}
-function drawMatchLines(wave){const board=$('board'),tiles=Array.from(board.querySelectorAll('.tile')),hit=new Set(wave.indices),{svg,r}=overlayLines(board,'match-lines');for(const i of hit){const id=wave.board[i],color=specialColors[id]||roleColors[id.toUpperCase()]||'#ffe28a';tiles[i].style.setProperty('--match-color',color);tiles[i].classList.add('match-glow');for(const j of [i%6<5?i+1:-1,i+6])if(hit.has(j)&&wave.board[j]===id)beam(svg,center(tiles[i],r),center(tiles[j],r),color)}}
+const clampNum=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+function symbolColor(id){return specialColors[id]||roleColors[String(id).toUpperCase()]||'#ffe28a'}
+// Straight runs (>=2 cells) of one symbol inside a matched wave, in sweep order (left→right / top→bottom).
+function matchRuns(board,hit){const n=6,runs=[],covered=new Set();for(let y=0;y<n;y++){let x=0;while(x<n){const i=y*n+x,s=board[i];if(!hit.has(i)||s==null){x++;continue}let e=x+1;while(e<n&&hit.has(y*n+e)&&board[y*n+e]===s)e++;if(e-x>=2){const cells=[];for(let k=x;k<e;k++){cells.push(y*n+k);covered.add(y*n+k)}runs.push({cells,symbol:s,axis:'h'})}x=e}}for(let x=0;x<n;x++){let y=0;while(y<n){const i=y*n+x,s=board[i];if(!hit.has(i)||s==null){y++;continue}let e=y+1;while(e<n&&hit.has(e*n+x)&&board[e*n+x]===s)e++;if(e-y>=2){const cells=[];for(let k=y;k<e;k++){cells.push(k*n+x);covered.add(k*n+x)}runs.push({cells,symbol:s,axis:'v'})}y=e}}return {runs,singles:[...hit].filter(i=>!covered.has(i))}}
+// v0.2.9 rev5: the matched color line lights up and runs end-to-end (glowing head, lit trail, residual glow);
+// tiles pop in its wake. Geometry is read once per wave while no tile transform is active.
+function playCascadeFx(board,layer,w){
+ const br=board.getBoundingClientRect(),ox=br.left+board.clientLeft,oy=br.top+board.clientTop;
+ const tiles=board.querySelectorAll('.tile'),hit=new Set(w.indices),rect=i=>{const r=tiles[i].getBoundingClientRect();return{x:r.left-ox,y:r.top-oy,w:r.width,h:r.height}};
+ const {runs,singles}=matchRuns(w.board,hit),delays=new Map(),POP=135;let maxPop=0;
+ const mark=(i,ms)=>{const p=delays.get(i);if(p===undefined||ms<p)delays.set(i,ms)};
+ for(const run of runs){
+  const a=rect(run.cells[0]),b=rect(run.cells[run.cells.length-1]),color=symbolColor(run.symbol),h=run.axis==='h';
+  const dur=Math.round(clampNum(40+run.cells.length*26,110,200)),th=Math.max(7,Math.round(Math.min(a.w,a.h)*.27)),G=Math.round(th*2.8),hs=Math.round(th*2.4);
+  const yc=a.y+a.h/2,xc=a.x+a.w/2,x0=h?a.x+2:a.x+a.w/2,y0=h?a.y+a.h/2:a.y+2;
+  const L=Math.max(8,h?(b.x+b.w-2)-(a.x+2):(b.y+b.h-2)-(a.y+2));
+  const line=document.createElement('div');line.className='glow-line '+run.axis;
+  line.style.cssText=h?`left:${x0}px;top:${yc-G/2}px;width:${L}px;height:${G}px;--c:${color};--th:${th}px`:`left:${xc-G/2}px;top:${y0}px;width:${G}px;height:${L}px;--c:${color};--th:${th}px`;
+  const trail=document.createElement('i');trail.className='glow-trail';
+  const head=document.createElement('i');head.className='glow-head';
+  head.style.cssText=h?`left:${x0-hs/2}px;top:${yc-hs/2}px;width:${hs}px;height:${hs}px;--c:${color}`:`left:${xc-hs/2}px;top:${y0-hs/2}px;width:${hs}px;height:${hs}px;--c:${color}`;
+  line.append(trail);layer.append(line,head);
+  const ease='cubic-bezier(.22,.6,.32,1)';
+  line.animate([{clipPath:h?'inset(0 100% 0 0)':'inset(100% 0 0 0)'},{clipPath:'inset(0 0 0 0)'}],{duration:dur,easing:ease,fill:'both'});
+  line.animate([{opacity:1},{opacity:0}],{duration:180,delay:dur+30,easing:'ease-out',fill:'both'});
+  head.animate([{transform:'translate3d(0,0,0)'},{transform:h?`translate3d(${L}px,0,0)`:`translate3d(0,${L}px,0)`}],{duration:dur,easing:ease,fill:'both'});
+  head.animate([{opacity:1},{opacity:0}],{duration:130,delay:dur,easing:'ease-out',fill:'both'});
+  for(const idx of run.cells){const r=rect(idx),frac=clampNum(h?(r.x+r.w/2-(a.x+2))/L:(r.y+r.h/2-(a.y+2))/L,0,1);mark(idx,Math.round(frac*dur*.72))}
+ }
+ for(const idx of singles){const color=symbolColor(w.board[idx]),r=rect(idx),ps=Math.round(Math.min(r.w,r.h)*.95);
+  const ping=document.createElement('i');ping.className='glow-ping';
+  ping.style.cssText=`left:${r.x+r.w/2-ps/2}px;top:${r.y+r.h/2-ps/2}px;width:${ps}px;height:${ps}px;--c:${color}`;layer.append(ping);
+  ping.animate([{transform:'scale(.4)',opacity:.9},{transform:'scale(1.35)',opacity:0}],{duration:230,easing:'cubic-bezier(.2,.6,.4,1)',fill:'both'});
+  mark(idx,(idx%3)*14);
+ }
+ for(const [i,delay] of delays){const el=tiles[i];if(!el)continue;el.style.setProperty('--line-color',symbolColor(w.board[i]));el.style.setProperty('--pop-delay',delay+'ms');el.style.setProperty('--pop-dur',POP+'ms');el.classList.add('line-pop');maxPop=Math.max(maxPop,delay+POP)}
+ return Math.max(40,maxPop);
+}
+// v0.2.9 rev5: gravity drop. Surviving tiles slide down from their old row, new tiles fall in from above the board.
+async function dropBoard(next,indices){
+ const board=$('board'),tiles=[...board.querySelectorAll('.tile')];if(tiles.length!==next.length)return;
+ for(const t of tiles)t.getAnimations().forEach(a=>a.cancel());
+ const br=board.getBoundingClientRect(),rowTop=y=>tiles[y*6].getBoundingClientRect().top-br.top;
+ const step=rowTop(1)-rowTop(0),hit=new Set(indices),moves=[];
+ for(let x=0;x<6;x++){const surv=[];for(let y=5;y>=0;y--){const i=y*6+x;if(!hit.has(i))surv.push(i)}let dy=5;for(const i of surv){moves.push({to:dy*6+x,dy:-(dy-Math.floor(i/6))*step});dy--}for(let y=dy;y>=0;y--)moves.push({to:y*6+x,dy:-(y+1)*step})}
+ for(let j=0;j<next.length;j++)paintTile(tiles[j],next[j],j);
+ const anims=[];
+ for(const m of moves){if(Math.abs(m.dy)<.5)continue;const rows=Math.abs(m.dy)/step,dur=Math.round(clampNum(118+rows*22,140,250));const el=tiles[m.to];anims.push(el.animate([{transform:`translate3d(0,${m.dy}px,0)`},{transform:'translate3d(0,0,0)'}],{duration:dur,easing:'cubic-bezier(.3,.02,.36,1)',fill:'backwards'}))}
+ if(anims.length)await Promise.all(anims.map(a=>a.finished.catch(()=>{})));
+}
+async function animateWave(wave,waves,fever,finalBoard){
+ const w=waves[wave],board=$('board');
+ play('chain'+Math.min(8,wave+1));
+ visualBoard=w.board;renderBoard();
+ tell(t('chain')+' '+(wave+1)+'! · +'+scoreWaves(waves.slice(0,wave+1),cfg.score,fever).toLocaleString()+'pt');
+ const layer=document.createElement('div');layer.className='cascade-layer';board.append(layer);
+ const hold=playCascadeFx(board,layer,w);
+ await wait(hold);
+ const next=waves[wave+1]?.board||finalBoard;
+ visualBoard=next;play('drop');
+ await dropBoard(next,w.indices);
+ layer.remove();
+}
+// 演出を軽減: no travel and no fall; only a short static outline glow in the matched color.
+async function quietWaves(startWave,waves){
+ const board=$('board');let shown=0;
+ for(let wave=startWave;wave<waves.length&&shown<4;wave++,shown++){
+  const w=waves[wave];visualBoard=w.board;renderBoard();
+  for(const idx of w.indices){const el=board.children[idx];if(el){el.style.setProperty('--line-color',symbolColor(w.board[idx]));el.classList.add('line-quiet')}}
+  await wait(75);
+ }
+ visualBoard=null;
+}
 function drawWinLines(el,wins){const {svg,r}=overlayLines(el,'win-lines');for(const w of wins){const ids=cfg.lines.five[w.line],cells=ids.map(i=>el.children[i%3].children[Math.floor(i/3)]),color=roleColors[w.role];for(const cell of cells)cell.style.setProperty('--win-color',color);beam(svg,center(cells[0],r),center(cells[2],r),color)}}
 let storyQueue=[],storyTimer=null,storyCurrent=null;
 function clearStory(){clearTimeout(storyTimer);storyTimer=null;storyQueue=[];storyCurrent=null;$('slotStory').replaceChildren()}
@@ -56,7 +128,8 @@ function renderHelp(){
 for(const id of ['homeHelp','settingsHelp'])$(id).onclick=()=>{tickClock();$('helpModal').classList.remove('hidden');startMusic();stopEffects()};$('closeHelp').onclick=()=>{clockLast=performance.now();$('helpModal').classList.add('hidden');startMusic();if(spinRunning)startReel();endCheck();scheduleAutoSpin()};
 function asset(id,reel=false){if(isSpecial(id)){const e=document.createElement('img');e.className='portrait special-art';e.src='assets/special/'+SPECIAL[id].toLowerCase()+'.webp?v=6';e.alt=roleName(id);return e}const e=document.createElement('div');e.className='portrait';const [x,y]=(reel?pos8:pos5)[id];e.style.setProperty('--x',x+'%');e.style.setProperty('--y',y+'%');return e}
 function render(includeBoard=true){if(!state)return;const jc=readCollection(),progress=jc.sevenCount%3;$('jackProgress').textContent=progress+'/3';$('homeJackpot').textContent='JACKPOT  '+progress+' / 3  ·  +50,000 pt';$('score').textContent=Math.floor(state.score).toLocaleString();renderClock();$('best').textContent=(+localStorage.getItem('ps-timed-best-v1')||0).toLocaleString();$('spins').innerHTML=state.spins+'<span>/'+cfg.board.spinCap+'</span>';$('fever').textContent=state.fever;$('gaugeText').textContent=(state.lastChain||0)+(settings.lang==='ja'?'連鎖':' chain')+' · +'+(state.lastCredit||0)+' · '+'TIME +'+(state.lastRecovery||0)+'s';$('gaugeFill').style.width=(Math.min(cfg.board.creditEvery,state.lastChain||0)/cfg.board.creditEvery*100)+'%';$('autoBtn').setAttribute('aria-pressed',String(!!state.autoSpin));$('autoBtn').setAttribute('aria-label',(settings.lang==='ja'?'オートスピン':'Auto spin')+' '+(state.autoSpin?'ON':'OFF'));$('autoBtn').querySelector('span').textContent=settings.lang==='ja'?'オート':'AUTO';$('autoState').textContent=state.autoSpin?'ON':'OFF';document.body.classList.toggle('fever-on',state.fever>0);if(includeBoard)renderBoard();renderReels()}
-function renderBoard(){const e=$('board');e.replaceChildren();(visualBoard||state.board).forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.className='tile'+(selected===i?' selected':'')+(isSpecial(s)?' special-tile':'')+(spawned.has(i)?' special-spawn':'');b.dataset.index=i;b.dataset.symbol=s;b.dataset.mark=({a:'A',j:'↔',q:'↕',k:'✦',x:'★',t:'✧'})[s]||s;b.setAttribute('role','gridcell');b.setAttribute('aria-label',(Math.floor(i/6)+1)+'行 '+(i%6+1)+'列 '+roleName(s));b.append(asset(s));e.append(b)})}
+function paintTile(b,s,i){const cls='tile'+(selected===i?' selected':'')+(isSpecial(s)?' special-tile':'')+(spawned.has(i)?' special-spawn':'');if(b.className!==cls)b.className=cls;if(b.dataset.symbol!==s||!b.firstElementChild){b.getAnimations().forEach(a=>a.cancel());b.dataset.symbol=s;b.dataset.mark=({a:'A',j:'↔',q:'↕',k:'✦',x:'★',t:'✧'})[s]||s;b.setAttribute('aria-label',(Math.floor(i/6)+1)+'行 '+(i%6+1)+'列 '+roleName(s));b.replaceChildren(asset(s))}b.dataset.index=i}
+function renderBoard(){const e=$('board'),src=visualBoard||state.board;if(e.children.length!==src.length){e.replaceChildren();for(let i=0;i<src.length;i++){const b=document.createElement('button');b.type='button';b.setAttribute('role','gridcell');e.append(b)}}for(let i=0;i<src.length;i++)paintTile(e.children[i],src[i],i)}
 function renderReels(){const e=$('reels');e.replaceChildren();for(let c=0;c<3;c++){const col=document.createElement('div');col.className='reel';for(let row=0;row<3;row++){const i=row*3+c,s=state.reel[i];const cell=document.createElement('div');cell.className='slot'+(row===1?' center':'')+(lastWins.some(w=>cfg.lines.five[w.line].includes(i))?' winning':'');cell.dataset.symbol=s;cell.append(asset(s,true));col.append(cell)}e.append(col)}if(lastWins.length)drawWinLines(e,lastWins)}
 function tell(message,channel='board'){const el=$(channel==='slot'?'slotStatus':'status');el.textContent=message;el.title=message;}
 function makeState(){return {scoreSchema:2,matchSchema:3,board:newBoard(),reel:Array(9).fill('A').map(()=>pick(ALL)),remainingMs:cfg.board.initialTimeMs,spins:0,creditSchema:1,lastChain:0,lastCredit:0,lastRecovery:0,wands:0,fever:0,score:0,jackpotEarned:0,startBest:+localStorage.getItem('ps-timed-best-v1')||0,autoSpin:true,queue:[],rewardQueue:[],pending:null,pendingSpin:null,started:Date.now(),elapsed:0}}
@@ -93,10 +166,12 @@ async function resolve(first=null,source='move'){
  if(source==='move'&&state.fever>0){state.fever--;if(!state.fever)startMusic()}
  persist();
  if(!c.overflow&&c.waves.length)haptic(source==='effect'||source==='wand'?'special':c.waves.length>=5?'chain':'match');
- if(!c.overflow&&!settings.motion){if(swept&&source==='effect'&&c.waves.length){visualBoard=c.waves[1]?.board||state.board;renderBoard();await wait(90)}else if(source==='effect'&&c.waves.length){visualBoard=c.waves[0].board;renderBoard();for(const idx of c.waves[0].indices)$('board').children[idx]?.classList.add('effect-glow');await wait(500)}for(let wave=swept&&source==='effect'?1:0;wave<c.waves.length;wave++){
-  play('chain'+Math.min(8,wave+1));visualBoard=c.waves[wave].board;renderBoard();tell(t('chain')+' '+(wave+1)+'! · +'+scoreWaves(c.waves.slice(0,wave+1),cfg.score,fever).toLocaleString()+'pt');drawMatchLines(c.waves[wave]);for(const idx of c.waves[wave].indices)$('board').children[idx]?.classList.add('removing');await wait(300);
-  visualBoard=c.waves[wave+1]?.board||state.board;renderBoard();play('drop');await wait(145);
- }}
+ const startWave=swept&&source==='effect'?1:0;
+ if(!c.overflow&&!settings.motion){
+  if(swept&&source==='effect'&&c.waves.length){if(c.waves.length>1){visualBoard=c.waves[1].board;renderBoard();await wait(90)}}
+  else if(source==='effect'&&c.waves.length){visualBoard=c.waves[0].board;renderBoard();for(const idx of c.waves[0].indices)$('board').children[idx]?.classList.add('effect-glow');await wait(500)}
+  for(let wave=startWave;wave<c.waves.length;wave++)await animateWave(wave,c.waves,fever,state.board);
+ }else if(settings.motion&&c.waves.length&&!c.overflow)await quietWaves(startWave,c.waves);
  visualBoard=null;
  if(settings.motion&&c.waves.length)play('chain'+Math.min(8,c.waves.length));
  if(c.waves.length&&!c.overflow){let msg=(c.waves.length>=2?t('chain')+' '+c.waves.length+'! · ':'')+'+'+points.toLocaleString()+'pt';if(earned){msg+=' · SPIN +'+earned;play('credit')}if(recovered){msg+=' · '+'TIME +'+recovered+'s';play('recover')}if(lost)msg+=' · +'+(lost*(cfg.special?.overflowPoints??300))+'pt';tell(msg)}

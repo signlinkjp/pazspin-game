@@ -38,6 +38,17 @@
 
 `tools/build-bundle.py` は `slot-presentation` の追加と、`?v=6` 付き import の解決に対応した。
 
+## 連鎖アニメーション改修（`feat/smooth-chain-and-glow-line`）
+
+2026-12-21・トモアキさん依頼「連鎖のカクカクを無くして、揃ったブロックの色のラインが光って走る設計に」への対応。
+ゲームロジックは変えず、`web/app.js` の連鎖演出と `web/style.css` だけを改修。
+
+- 波ごとの DOM 全再構築をやめ、36 タイルをその場更新。光の走査（`clip-path`＋ヘッド）→通過したブロックが色に光って弾ける→WAAPI の落下（既存タイルは下へ、新規は盤面上から）→間を置かず次の波。
+- マッチした直線ランごとに、シンボルカラー（A 青・J 緑・Q ピンク・K 茶・P 紫）の光のラインが端から端へ走る（光の玉＋残光グロー）。
+- 「演出を軽減」時は走査・落下なしの短い静的な色付き輪郭のみ。
+- 検証: `tests/cascade-animation-check.py`（24 checks / 0 failed）、`verify-ios-bundle.py` 60 checks（file:/HTTP）、連鎖中 60fps（p95 16.8ms）。詳細は `docs/cascade-animation.md`。
+- `release-approved.sha256` は未更新（承認後に `b02eb68ceb6ea4118526bc3cf17dc2f9066018ab05eeb8ceeb7104be9b063134` へ更新する）。
+
 ## v0.2.4 の取り込み（v0.2.3 からの差分）
 
 ZIP（`PAZSPIN-v0.2.4-source-7ff00718f2714f99b91321d47be878b2.zip`、実体は ZIP）の
