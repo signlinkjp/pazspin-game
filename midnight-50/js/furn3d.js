@@ -391,6 +391,76 @@ defMat('mat', 1.0, 1.0, (u, v, x, y) => {
   return addN([c[0] * quilt, c[1] * quilt, c[2] * quilt], (hsh(x, y, 401) - 0.5) * 8);
 });
 
+/* ---- v0.8 clutter & staircase materials ---- */
+defMat('cardboard', 1.0, 1.0, (u, v, x, y) => {
+  // corrugated cardboard with packing tape seam and old stains
+  let c = mix([112, 78, 44], [186, 142, 88], 0.45 + 0.22 * Math.sin(v * 14) + 0.12 * hsh(x, y, 411));
+  if (Math.abs(u - 0.5) < 0.055) c = mix(c, [206, 176, 122], 0.75);            // tape
+  if (u < 0.045 || u > 0.955 || v < 0.045 || v > 0.955) c = mix(c, [48, 32, 18], 0.5);
+  if (hsh(x, y, 412) > 0.965) c = mix(c, [70, 54, 38], 0.45);                    // stain
+  const rib = (Math.floor(v * 8) % 2) ? 6 : -6;
+  return addN(c, rib + (hsh(x, y, 413) - 0.5) * 12);
+});
+defMat('newspaper', 1.0, 1.0, (u, v, x, y) => {
+  // yellowed papers: headline bars & dense text lines
+  let c = mix([162, 152, 128], [226, 218, 196], 0.5 + 0.25 * Math.sin(v * 10));
+  const colX = Math.floor(u * 24);
+  const rowY = Math.floor(v * 30);
+  if ((colX % 8) < 5 && hsh(colX, rowY, 421) > 0.42) c = mix(c, [38, 34, 30], 0.72);
+  if (rowY === 3 && colX % 8 < 6) c = mix(c, [24, 20, 18], 0.85);
+  const edge = (u < 0.04 || u > 0.96 || v < 0.04 || v > 0.96) ? 0.6 : 1;
+  return addN([c[0] * edge, c[1] * edge, c[2] * edge], (hsh(x, y, 422) - 0.5) * 10);
+});
+defMat('rubbish', 1.0, 1.0, (u, v, x, y) => {
+  // crinkled dark bin bag with glossy creases
+  const fold = 0.5 + 0.5 * Math.sin(u * 13 + v * 7 + hsh(x, y, 431) * 2.2);
+  let c = mix([10, 12, 16], [54, 62, 74], fold * 0.62);
+  const spec = (Math.abs(Math.sin(u * 21 + v * 9)) > 0.965) ? 46 : 0;
+  return addN(c, spec + (hsh(x, y, 432) - 0.5) * 10);
+});
+defMat('tvBody', 1.0, 1.0, (u, v, x, y) => {
+  // 70s wooden TV cabinet front with speaker grille and dials
+  let c = mix([38, 26, 16], [104, 74, 44], 0.4 + 0.2 * Math.sin(v * 9));
+  const grille = (u > 0.60 && u < 0.92 && v > 0.22 && v < 0.86);
+  if (grille) c = (Math.floor(v * 26) % 2) ? [22, 18, 14] : [76, 58, 38];
+  if (u > 0.60 && u < 0.92 && v > 0.22 && v < 0.86 && Math.abs((v * 3) % 1 - 0.5) < 0.07) c = [190, 160, 98];
+  return addN(c, (hsh(x, y, 441) - 0.5) * 12);
+});
+defMat('tvScreen', 1.0, 1.0, (u, v, x, y) => {
+  // dead CRT glass: dark blue-green with pale diagonal reflection & snow specks
+  let c = mix([8, 16, 18], [42, 72, 74], 0.3 + 0.25 * Math.sin(u * 5 + v * 4));
+  const streak = (((u * 1.0 + v * 1.8) % 0.5) < 0.045) ? 42 : 0;
+  if (hsh(x, y, 451) > 0.985) c = addN(c, 90);
+  const edge = (u < 0.06 || u > 0.94 || v < 0.06 || v > 0.94) ? 0.35 : 1;
+  return addN([c[0] * edge + streak, c[1] * edge + streak, c[2] * edge + streak], 0);
+});
+defMat('paint', 1.0, 1.0, (u, v, x, y) => {
+  // old paint can: metal rim with a coloured label band and dried drips
+  let c = mix([104, 112, 118], [188, 196, 202], 0.35 + 0.3 * Math.sin(u * 9));
+  if (v < 0.10 || v > 0.9) c = [64, 70, 76];
+  else if (u > 0.12 && u < 0.88 && v > 0.28 && v < 0.72) c = [86, 128, 74];
+  if (u > 0.2 && u < 0.7 && v > 0.70 && (hsh(Math.floor(u * 20), 0, 461) > 0.62)) c = mix(c, [60, 104, 58], 0.8);
+  return addN(c, (hsh(x, y, 462) - 0.5) * 12);
+});
+defMat('artwork', 1.0, 1.0, (u, v, x, y) => {
+  // torn old portrait: dark varnish, pale face, crack lines
+  let c = mix([18, 14, 12], [74, 52, 34], 0.35 + 0.25 * Math.sin(u * 4 + v * 6));
+  const d = Math.hypot((u - 0.5) * 1.5, (v - 0.42) * 1.9);
+  if (d < 0.26) c = mix([150, 128, 98], [214, 194, 160], 1 - d * 3);
+  if (d < 0.1) c = [36, 26, 18];
+  const crack = Math.abs(Math.sin(u * 9 + v * 13)) < 0.045 ? 0.25 : 1;
+  const tear = (u > 0.62 && v > 0.55 && ((u - 0.62) + (v - 0.55) > 0.52)) ? 0.08 : 1;
+  return [c[0] * crack * tear, c[1] * crack * tear, c[2] * crack * tear];
+});
+defMat('stairRunner', 1.0, 1.0, (u, v, x, y) => {
+  // worn crimson stair carpet with brass stair-rod bands at each step edge
+  let c = mix([70, 18, 24], [142, 44, 52], 0.45 + 0.2 * Math.sin(v * 16) + 0.1 * hsh(x, y, 471));
+  const band = (v < 0.10 || v > 0.90) ? [168, 132, 62] : null;
+  if (band) c = band;
+  if (u < 0.06 || u > 0.94) c = mix(c, [30, 16, 12], 0.5);
+  return addN(c, (hsh(x, y, 472) - 0.5) * 12);
+});
+
 /* ----------------------- GEOMETRY: LOCAL BOX SPECS ----------------------- */
 // Local frame: u = width (left/right), v = depth (back/front), z = height.
 // A box is {u0,u1,v0,v1,z0,z1, m, mx, my, mt } — mx = faces on x=const (sides
@@ -594,6 +664,121 @@ defKind('costumeCase', 0, [
   B(-0.36, 0.36, -0.26, 0.26, 0.00, 0.38, 'casePurple', { mx: 'casePurple', my: 'casePurple', mt: 'mahog' }),
 ]);
 
+/* ---- v0.8 clutter: messy-house props (cardboard, books, bags, broken frame…) ---- */
+defKind('towelPile', 0, [
+  B(-0.24, 0.24, -0.18, 0.18, 0.00, 0.10, 'white', { mx: 'white', my: 'white', mt: 'white' }),
+  B(-0.22, 0.20, -0.16, 0.16, 0.10, 0.20, 'teal', { mx: 'teal', my: 'teal', mt: 'teal' }),
+  B(-0.20, 0.22, -0.18, 0.14, 0.20, 0.30, 'linen', { mx: 'linen', my: 'linen', mt: 'linen' }),
+]);
+defKind('mopBucket', 0, [
+  B(-0.20, 0.16, -0.18, 0.18, 0.00, 0.26, 'iron', { mx: 'iron', my: 'iron', mt: 'basin' }),
+  B(0.18, 0.24, -0.04, 0.02, 0.00, 0.58, 'dwood', { mx: 'dwood', my: 'dwood', mt: 'dwood' }),
+  B(0.10, 0.26, -0.12, 0.06, 0.00, 0.09, 'linen', { mx: 'linen', my: 'linen', mt: 'linen' }),
+]);
+defKind('cardboardBox', 0, [
+  B(-0.30, 0.30, -0.24, 0.24, 0.00, 0.42, 'cardboard', { mx: 'cardboard', my: 'cardboard', mt: 'cardboard' }),
+  B(-0.05, 0.05, -0.245, 0.245, 0.42, 0.43, 'cardboard', { mt: 'cardboard' }),
+]);
+defKind('boxStack', 0, [
+  B(-0.34, 0.34, -0.28, 0.28, 0.00, 0.36, 'cardboard', { mx: 'cardboard', my: 'cardboard', mt: 'cardboard' }),
+  B(-0.28, 0.26, -0.24, 0.20, 0.36, 0.64, 'cardboard', { mx: 'cardboard', my: 'cardboard', mt: 'cardboard' }),
+  B(-0.20, 0.18, -0.18, 0.14, 0.64, 0.88, 'cardboard', { mx: 'cardboard', my: 'cardboard', mt: 'cardboard' }),
+]);
+defKind('fallenChair', 0, [
+  // toppled dining chair lying on its side
+  B(-0.22, 0.22, -0.22, 0.22, 0.05, 0.13, 'wood', { mt: 'crimson' }),
+  B(-0.22, 0.22, 0.22, 0.46, 0.01, 0.09, 'dwood', { mt: 'dwood' }),
+  B(-0.32, -0.22, -0.20, -0.12, 0.04, 0.12, 'dwood'),
+  B(-0.32, -0.22, 0.10, 0.18, 0.04, 0.12, 'dwood'),
+  B(0.22, 0.32, -0.20, -0.12, 0.04, 0.12, 'dwood'),
+  B(0.22, 0.32, 0.10, 0.18, 0.04, 0.12, 'dwood'),
+]);
+defKind('bookPile', 0, [
+  // uneven stacks of books and magazines
+  B(-0.24, 0.22, -0.18, 0.16, 0.00, 0.055, 'books', { mx: 'books', my: 'books', mt: 'paper' }),
+  B(-0.20, 0.24, -0.15, 0.19, 0.055, 0.11, 'crimson', { mx: 'crimson', my: 'crimson', mt: 'paper' }),
+  B(-0.23, 0.19, -0.18, 0.14, 0.11, 0.165, 'teal', { mx: 'teal', my: 'teal', mt: 'paper' }),
+  B(-0.18, 0.22, -0.13, 0.17, 0.165, 0.215, 'leather', { mx: 'leather', my: 'leather', mt: 'paper' }),
+  B(-0.16, 0.16, -0.12, 0.10, 0.215, 0.255, 'newspaper', { mx: 'newspaper', my: 'newspaper', mt: 'newspaper' }),
+]);
+defKind('magazinePile', 0, [
+  B(-0.22, 0.22, -0.16, 0.16, 0.00, 0.04, 'newspaper', { mx: 'newspaper', my: 'newspaper', mt: 'newspaper' }),
+  B(-0.20, 0.24, -0.18, 0.14, 0.04, 0.08, 'paper', { mx: 'paper', my: 'paper', mt: 'newspaper' }),
+  B(-0.24, 0.18, -0.14, 0.18, 0.08, 0.12, 'newspaper', { mx: 'newspaper', my: 'newspaper', mt: 'newspaper' }),
+  B(-0.18, 0.20, -0.16, 0.15, 0.12, 0.155, 'crimson', { mx: 'crimson', my: 'crimson', mt: 'newspaper' }),
+]);
+defKind('trashBag', 0, [
+  B(-0.26, 0.18, -0.22, 0.20, 0.00, 0.34, 'rubbish', { mx: 'rubbish', my: 'rubbish', mt: 'rubbish' }),
+  B(-0.14, -0.02, -0.12, -0.02, 0.34, 0.44, 'white', { mt: 'white' }),
+  B(0.04, 0.30, -0.10, 0.22, 0.00, 0.24, 'rubbish', { mx: 'rubbish', my: 'rubbish', mt: 'rubbish' }),
+]);
+defKind('brokenFrame', 0, [
+  // a cracked picture frame leaning against the wall with loose glass shards
+  B(-0.30, 0.30, -0.04, 0.04, 0.00, 0.54, 'gold', { mx: 'gold', my: 'artwork', mt: 'gold' }),
+  B(-0.34, 0.34, -0.055, 0.055, 0.54, 0.585, 'gold', { mx: 'gold', my: 'gold', mt: 'gold' }),
+  B(-0.34, 0.34, -0.055, 0.055, -0.005, 0.035, 'gold', { mx: 'gold', my: 'gold', mt: 'gold' }),
+  B(-0.14, 0.08, 0.06, 0.14, 0.00, 0.025, 'glass', { mt: 'glass' }),
+  B(0.12, 0.30, 0.05, 0.11, 0.00, 0.02, 'glass', { mt: 'glass' }),
+]);
+defKind('storageRack', 90, [
+  // metal storage rack in the attic/storeroom with boxes on its shelves
+  B(-0.38, 0.38, -0.26, 0.26, 0.00, 0.04, 'iron'),
+  B(-0.38, -0.33, -0.26, 0.26, 0.00, 1.08, 'iron'),
+  B(0.33, 0.38, -0.26, 0.26, 0.00, 1.08, 'iron'),
+  B(-0.38, 0.38, -0.26, -0.22, 0.30, 0.34, 'iron', { mt: 'dwood' }),
+  B(-0.38, 0.38, -0.26, 0.26, 0.30, 0.335, 'iron', { mt: 'dwood' }),
+  B(-0.38, 0.38, -0.26, 0.26, 0.60, 0.635, 'iron', { mt: 'dwood' }),
+  B(-0.38, 0.38, -0.26, 0.26, 0.90, 0.935, 'iron', { mt: 'dwood' }),
+  B(-0.30, 0.02, -0.18, 0.16, 0.335, 0.56, 'cardboard', { mx: 'cardboard', my: 'cardboard', mt: 'cardboard' }),
+  B(-0.26, 0.10, -0.16, 0.14, 0.635, 0.82, 'newspaper', { mx: 'newspaper', my: 'newspaper', mt: 'newspaper' }),
+  B(0.08, 0.30, -0.18, 0.12, 0.635, 0.74, 'crimson', { mx: 'crimson', my: 'crimson', mt: 'paper' }),
+]);
+defKind('oldTV', 0, [
+  // old CRT television set: wooden cabinet, dead screen, speaker grille
+  B(-0.32, 0.32, -0.24, 0.24, 0.00, 0.36, 'tvBody', { mx: 'tvBody', my: 'tvBody', mt: 'woodTop' }),
+  B(-0.25, 0.14, -0.26, -0.245, 0.09, 0.31, 'tvScreen', { mx: 'iron', my: 'tvScreen' }),
+  B(0.20, 0.28, -0.26, -0.245, 0.12, 0.30, 'iron', { my: 'tvBody' }),
+]);
+defKind('paintCans', 0, [
+  B(-0.30, -0.12, -0.14, 0.04, 0.00, 0.20, 'paint', { mx: 'paint', my: 'paint', mt: 'iron' }),
+  B(-0.10, 0.06, -0.18, -0.02, 0.00, 0.18, 'paint', { mx: 'paint', my: 'paint', mt: 'iron' }),
+  B(0.08, 0.24, -0.10, 0.08, 0.00, 0.20, 'paint', { mx: 'paint', my: 'paint', mt: 'iron' }),
+  B(0.02, 0.30, 0.02, 0.22, 0.00, 0.03, 'newspaper', { mt: 'newspaper' }),
+]);
+defKind('suitcase', 0, [
+  B(-0.24, 0.24, -0.11, 0.11, 0.00, 0.52, 'case', { mx: 'case', my: 'case', mt: 'case' }),
+  B(-0.09, 0.09, -0.04, 0.04, 0.52, 0.58, 'leather', { mx: 'leather', my: 'leather', mt: 'leather' }),
+  B(-0.26, 0.26, -0.13, 0.13, 0.50, 0.53, 'leather', { mx: 'leather', my: 'leather', mt: 'leather' }),
+]);
+defKind('clutterPile', 0, [
+  // heap of misc junk: small box, magazines, books
+  B(-0.30, 0.04, -0.22, 0.14, 0.00, 0.28, 'cardboard', { mx: 'cardboard', my: 'cardboard', mt: 'cardboard' }),
+  B(0.00, 0.32, -0.20, 0.08, 0.00, 0.15, 'newspaper', { mx: 'newspaper', my: 'newspaper', mt: 'newspaper' }),
+  B(-0.12, 0.16, 0.08, 0.24, 0.00, 0.20, 'books', { mx: 'books', my: 'books', mt: 'paper' }),
+  B(-0.20, 0.10, -0.16, 0.06, 0.28, 0.36, 'leather', { mx: 'leather', my: 'leather', mt: 'leather' }),
+]);
+/* ---- props sitting ON tables / desks (z starts at the table top) ---- */
+defKind('tableProps', 0, [
+  B(-0.38, -0.20, -0.10, 0.10, 0.43, 0.47, 'white', { mt: 'white' }),
+  B(0.16, 0.26, -0.12, -0.02, 0.43, 0.47, 'white', { mt: 'white' }),
+  B(0.02, 0.10, 0.02, 0.10, 0.43, 0.62, 'glass', { mx: 'glass', my: 'glass', mt: 'glass' }),
+  B(-0.10, 0.08, -0.20, -0.12, 0.43, 0.45, 'paper', { mt: 'paper' }),
+  B(0.28, 0.36, 0.08, 0.16, 0.43, 0.55, 'brass', { mx: 'brass', my: 'brass', mt: 'brass' }),
+]);
+defKind('lowTableProps', 0, [
+  B(-0.24, -0.02, -0.14, 0.10, 0.28, 0.31, 'newspaper', { mx: 'newspaper', my: 'newspaper', mt: 'newspaper' }),
+  B(-0.22, -0.06, -0.12, 0.08, 0.31, 0.335, 'paper', { mx: 'paper', my: 'paper', mt: 'newspaper' }),
+  B(0.10, 0.18, -0.06, 0.02, 0.28, 0.37, 'porcelain', { mx: 'porcelain', my: 'porcelain', mt: 'basin' }),
+  B(0.18, 0.28, 0.06, 0.16, 0.28, 0.36, 'glass', { mx: 'glass', my: 'glass', mt: 'glass' }),
+]);
+defKind('deskProps', 0, [
+  B(-0.38, -0.30, -0.14, -0.06, 0.45, 0.60, 'brass', { mx: 'brass', my: 'brass', mt: 'brass' }),
+  B(-0.46, -0.22, -0.24, 0.02, 0.60, 0.72, 'green', { mx: 'green', my: 'green', mt: 'gold' }),
+  B(0.02, 0.26, -0.14, 0.06, 0.45, 0.47, 'paper', { mx: 'paper', my: 'paper', mt: 'paper' }),
+  B(-0.06, 0.14, 0.08, 0.20, 0.45, 0.54, 'books', { mx: 'books', my: 'books', mt: 'paper' }),
+  B(0.28, 0.35, 0.08, 0.15, 0.45, 0.53, 'black', { mx: 'black', my: 'black', mt: 'black' }),
+]);
+
 /** Fallback box for any kind without a bespoke spec. */
 function fallbackBoxes(f) {
   const hw = Math.max(0.22, f.r * 0.7);
@@ -618,6 +803,48 @@ function rotateBox(b, cx, cy, rot) {
     x0, x1, y0, y1, z0: b.z0, z1: b.z1,
     mx: swap ? b.my : b.mx, my: swap ? b.mx : b.my, mt: b.mt,
   };
+}
+
+/* ---- v0.8 3D staircase (1F ↔ 2F stairwell: treads, carpet runner, handrails) ----
+   Pseudo-furniture objects rendered by the same per-pixel depth-buffered
+   box renderer, but NOT in FURNITURE: they add no collider and never scale
+   down near the lens (noScale). Both floors share the same stairwell tiles
+   (x13..15, y1..3); each flight rises toward the north wall (y=1). */
+export const STAIR_GEOM = { x0: 13.0, x1: 16.0, y0: 1.0, y1: 4.0, steps: 9, rise: 0.052 };
+export function buildStairs3D() {
+  const G0 = STAIR_GEOM;
+  const boxes = [];
+  const stepD = (G0.y1 - G0.y0) / G0.steps;
+  for (let i = 0; i < G0.steps; i++) {
+    const y1 = G0.y1 - i * stepD;
+    const y0 = y1 - stepD;
+    const top = G0.rise * (i + 1);
+    // solid step block: south face = riser, top = wooden tread
+    boxes.push({ x0: 13.03, x1: 15.97, y0, y1, z0: 0, z1: top, mx: 'wood', my: 'dwood', mt: 'woodTop' });
+    // crimson carpet runner on the middle of the tread
+    boxes.push({ x0: 14.14, x1: 15.86, y0: y0 + 0.015, y1: y1 - 0.015, z0: top - 0.006, z1: top + 0.008, mx: 'crimson', my: 'crimson', mt: 'stairRunner' });
+    // handrail bars following the slope on both sides
+    boxes.push({ x0: 13.02, x1: 13.12, y0, y1, z0: top + 0.20, z1: top + 0.28, mx: 'mahog', my: 'mahog', mt: 'mahog' });
+    boxes.push({ x0: 15.88, x1: 15.98, y0, y1, z0: top + 0.20, z1: top + 0.28, mx: 'mahog', my: 'mahog', mt: 'mahog' });
+  }
+  // balusters every other step
+  for (let i = 0; i < G0.steps; i += 2) {
+    const yb = G0.y1 - (i + 0.5) * stepD;
+    const top = G0.rise * (i + 1);
+    boxes.push({ x0: 13.03, x1: 13.11, y0: yb - 0.035, y1: yb + 0.035, z0: top * 0.4, z1: top + 0.22, mx: 'dwood', my: 'dwood', mt: 'mahog' });
+    boxes.push({ x0: 15.89, x1: 15.97, y0: yb - 0.035, y1: yb + 0.035, z0: top * 0.4, z1: top + 0.22, mx: 'dwood', my: 'dwood', mt: 'mahog' });
+  }
+  // newel posts at the foot of the staircase
+  boxes.push({ x0: 13.0, x1: 13.13, y0: 3.80, y1: 3.96, z0: 0, z1: 0.42, mx: 'mahog', my: 'mahog', mt: 'brass' });
+  boxes.push({ x0: 15.87, x1: 16.0, y0: 3.80, y1: 3.96, z0: 0, z1: 0.42, mx: 'mahog', my: 'mahog', mt: 'brass' });
+  const zTop = G0.rise * G0.steps + 0.30;
+  const mk = (floor) => ({
+    idx: `stairs_${floor}`, id: `stairs_${floor}`, stair: true, noScale: true, floor,
+    boxes: boxes.map((b) => ({ ...b })),
+    aabb: { x0: G0.x0, x1: G0.x1, y0: G0.y0, y1: G0.y1, zTop },
+    boxTop: zTop, zTop,
+  });
+  return [mk(1), mk(2)];
 }
 
 /** Build world-space boxes + overall bounds for every furniture instance. */

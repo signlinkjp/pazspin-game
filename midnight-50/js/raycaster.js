@@ -451,7 +451,7 @@ export class Renderer {
 
     // ------------------------- 3D FURNITURE -----------------------------
     // True axis-aligned box furniture (procedural materials, per-pixel depth).
-    const furnStats = { drawn: 0, pixels: 0, minK: 1 };
+    const furnStats = { drawn: 0, pixels: 0, minK: 1, stairDrawn: 0, stairPixels: 0 };
     if (furniture && furniture.length) {
       this._renderFurniture(furniture, {
         floor: cam.floor, rw, rh, posX, posY, dirX, dirY, planeX, planeY, fovTan, zoom, horizon, out, zBuf, dBuf,
@@ -639,6 +639,7 @@ export class Renderer {
       minPerp, maxSpriteScale, rw, rh,
       plane: fovTan, zoom, basePlane, viewZoom, scope,
       furnDrawn: furnStats.drawn, furnPixels: furnStats.pixels, minFurnK: furnStats.minK,
+      stairDrawn: furnStats.stairDrawn, stairPixels: furnStats.stairPixels,
     };
     this.lowCtx.putImageData(this.img, 0, 0);
     const ctx = this.ctx;
@@ -849,17 +850,22 @@ export class Renderer {
       // per-frame view scale (distance-based, stable near the camera): a
       // furniture piece close to the lens is softly shrunk around its footprint
       // so a sink / bookshelf never fills the whole screen.
-      const dmin = Math.max(0.14, nearD);
-      const halfDiag = Math.max(B.x1 - B.x0, B.y1 - B.y0) * 0.5 * 1.4142;
-      const hFrac = (B.zTop * zoom) / dmin;
-      const wFrac = halfDiag / (dmin * fovTan);
+      // v0.8: the staircase (f.stair / noScale) is architecture — never shrunk.
       let k = 1;
-      if (hFrac > 1e-4) k = Math.min(k, MAX_FURN_SCREEN_H / hFrac);
-      if (wFrac > 1e-4) k = Math.min(k, MAX_FURN_SCREEN_W / wFrac);
-      k = clamp(k, FURN_MIN_SCALE, 1);
-      if (camHeat) camHeat[fi] = k;
-      if (k < furnStats.minK) furnStats.minK = k;
+      if (!f.noScale) {
+        const dmin = Math.max(0.14, nearD);
+        const halfDiag = Math.max(B.x1 - B.x0, B.y1 - B.y0) * 0.5 * 1.4142;
+        const hFrac = (B.zTop * zoom) / dmin;
+        const wFrac = halfDiag / (dmin * fovTan);
+        if (hFrac > 1e-4) k = Math.min(k, MAX_FURN_SCREEN_H / hFrac);
+        if (wFrac > 1e-4) k = Math.min(k, MAX_FURN_SCREEN_W / wFrac);
+        k = clamp(k, FURN_MIN_SCALE, 1);
+        if (camHeat) camHeat[fi] = k;
+        if (k < furnStats.minK) furnStats.minK = k;
+      }
+      if (f.stair) furnStats.stairDrawn++;
       furnStats.drawn++;
+      const pxBefore = furnStats.pixels;
 
       const cx = (B.x0 + B.x1) * 0.5, cy = (B.y0 + B.y1) * 0.5;
       const sx0 = cx + (B.x0 - cx) * k, sx1 = cx + (B.x1 - cx) * k;
@@ -885,6 +891,7 @@ export class Renderer {
         // ---- top face (only when below eye level 0.5) ----
         if (z1 < 0.5) this._furnFaceTop(z1, x0, x1, y0, y1, bx.mt, e, pal, amb, fogR);
       }
+      if (f.stair) furnStats.stairPixels += furnStats.pixels - pxBefore;
     }
   }
 

@@ -10,22 +10,27 @@ import {
 } from './maps.js';
 import { SPOTS, TOTAL_SPOTS, TOTAL_HIDE_SPOTS } from './spots.js';
 import { FURNITURE, furnName, initFurnitureSprites, resetFurnitureState } from './furniture.js';
+import { buildStairs3D } from './furn3d.js';
 import { createTextures } from './textures.js';
-import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS, preloadGhostSprites, ghostSpriteStatus } from './ghosts.js?v=0.7.0';
-import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.5.0';
+import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS, preloadGhostSprites, ghostSpriteStatus } from './ghosts.js?v=0.8.0';
+import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.8.0';
 import { ViewModel } from './viewmodel.js';
 import { AudioEngine } from './audio.js';
-import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.7.0';
+import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.8.0';
 import {
   CLOCK_SPEEDS, DIFFICULTIES, LANGUAGES, DEFAULT_DIFFICULTY, DEFAULT_CLOCK, DEFAULT_LANG,
-  CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, ABSORB_RANGE, QUOTAS,
-  clockSecondsTotal, formatEstimate,
-} from './config.js?v=0.7.0';
-import { evaluateQuotas, isQuotaUrgent } from './rules.js?v=0.7.0';
+  CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, ABSORB_RANGE, QUOTAS, QUOTAS_BY_MULT,
+  quotasFor, goalFor, clockSecondsTotal, formatEstimate,
+} from './config.js?v=0.8.0';
+import { evaluateQuotas, isQuotaUrgent } from './rules.js?v=0.8.0';
 import { clamp, angleDiff, hashString, lerp, TAU, mulberry32 } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const pad2 = (n) => String(n).padStart(2, '0');
+
+// v0.8: 3D staircase pseudo-furniture (no collider, never near-scaled)
+const STAIRS3D = buildStairs3D();
+const SCENE3D = FURNITURE.concat(STAIRS3D);
 
 // v0.3 lock-on tuning: wider acquisition cone + sticky hold (hysteresis)
 const LOCK_ACQ_MULT = 1.55;    // acquisition half-cone = lockCone * 1.55
@@ -164,6 +169,10 @@ const G = {
   debugTimeScale: 1,
   emfLevel: 0,
   glitchUntil: 0,
+  // v0.8: speed-linked quotas + sprite probe counters
+  quotas: null,
+  goal: TOTAL_GHOSTS,
+  spriteInfo: { ghosts: 0, auras: 0, spotMarks: 0, hint: 0 },
   // viewmodel / spectral scope animation state
   scopeT: 0,
   suctionT: 0,
@@ -198,6 +207,7 @@ function cacheDom() {
     'hintToast', 'hintFloor', 'hintRoom', 'hintSpot', 'hintRadar', 'hintArrow',
     'signal', 'clockFlash', 'prompt', 'promptIcon', 'promptText',
     'miniRadar', 'radarBox', 'radarFloor', 'radarHintFlag', 'markerCanvas', 'targetGuide', 'tgArrow', 'tgDist',
+    'numGhostTotal',
     'scopeOverlay', 'sensorArrow', 'sensorDist', 'emfCanvas', 'emfBars', 'emfLevel', 'scopeNeedle',
     'scopeTargetLabel', 'scopeTarget', 'scopeDist', 'lockReticle', 'lockName', 'lockRing', 'lockPct', 'scopePrompt',
     'controls', 'joystick', 'joyKnob', 'btnHint', 'hintBadge', 'btnScope', 'scopeBtnLabel',
@@ -271,10 +281,12 @@ function updatePointerMode() {
 let lastClockStr = '';
 let areaBannerToken = 0;
 function updateHud() {
+  const goal = G.goal || TOTAL_GHOSTS;
   dom.numGhost.textContent = String(G.captured);
+  if (dom.numGhostTotal) dom.numGhostTotal.textContent = String(goal);
   dom.numHint.textContent = String(G.hints);
   if (dom.numCodex) dom.numCodex.textContent = String(G.captured);
-  if (dom.numCodexTotal) dom.numCodexTotal.textContent = String(TOTAL_GHOSTS);
+  if (dom.numCodexTotal) dom.numCodexTotal.textContent = String(goal);
   if (dom.btnCodex) dom.btnCodex.title = t(settings.lang, 'codex.title');
   dom.hintBadge.textContent = String(G.hints);
   dom.hintBadge.classList.toggle('zero', G.hints <= 0);
@@ -299,7 +311,7 @@ let lastQuotaStr = '', lastQuotaState = '';
 function updateQuotaHud() {
   if (!dom.quotaBadge) return;
   const h = currentGameHour();
-  const qs = evaluateQuotas(h, G.captured);
+  const qs = evaluateQuotas(h, G.captured, G.quotas || quotasFor(G.clockMult));
   G.quota = qs;
   const q = qs.next;
   let state = 'pending', text = '';
@@ -426,6 +438,9 @@ function startGame() {
   const cs = CLOCK_SPEEDS.find((c) => c.id === settings.clock) || CLOCK_SPEEDS[0];
   G.clockMult = cs.mult;
   G.totalSec = clockSecondsTotal(G.clockMult);
+  G.quotas = quotasFor(G.clockMult);
+  G.goal = goalFor(G.clockMult);
+  G.spriteInfo = { ghosts: 0, auras: 0, spotMarks: 0, hint: 0 };
 
   G.elapsed = 0;
   G.hourIndex = 1;
@@ -502,6 +517,7 @@ function startGame() {
   G.ghostScreen = null;
   lastClockStr = '';
   lastQuotaStr = ''; lastQuotaState = '';
+  lastTargetName = ''; lastLockHint = '';
   promptCache = { mode: 'init', text: '' };
   buildScopeScale();
   joy.x = 0; joy.y = 0; joy.pointer = null;
@@ -778,31 +794,19 @@ function updateSuctionButton() {
 }
 
 function syncHuntUI() {
+  // v0.8: naked eye = pure exploration (no ghost cues, no place names, no
+  // direction arrow, no EMF); reaction only appears once the scope is raised.
   const ready=findReadyGhost();
-  const g=ready || G.ghosts[G.guide?.ghostIdx] || null;
-  const guide=G.guide;
-  let state='search',title=t(settings.lang,'hunt.find'),detail=t(settings.lang,'hunt.searchHelp'),range='—';
+  const guide=G.guide; // v0.8: computeGuide() is null unless scoped AND a ghost reacts in range
+  const g=ready || (guide ? G.ghosts[guide.ghostIdx] : null) || null;
+  let state='explore',title=t(settings.lang,'hunt.explore'),detail=t(settings.lang,'hunt.exploreHelp'),range='—';
   let arrow=guide?.rot || 0;
   if (!G.scope) {
-    // Naked-eye exploration: cues only (no exact range, no capture readout).
-    if (ready) {
-      state='scopeNeeded';
-      title=t(settings.lang,'hunt.nakedReady');
-      detail=t(settings.lang,'hunt.nakedHelp');
-      arrow=angleDiff(G.angle,Math.atan2(ready.y-G.y,ready.x-G.x));
-    } else if (g && g.state!=='captured' && g.floor===G.floor) {
-      const a=ghostAnchor(g);
-      if (g.state==='hidden') {
-        state='signal'; title=t(settings.lang,'hunt.signal');
-        detail=t(settings.lang,'hunt.nakedSignalHelp',{place:a.furn?furnName(settings.lang,a.furn):spotName(settings.lang,a.spot)});
-      } else {
-        state='approach'; title=t(settings.lang,'hunt.approach'); detail=t(settings.lang,'hunt.nakedMove');
-      }
-    } else if (G.ghosts.some(g=>g.floor!==G.floor && (g.state==='hidden'||g.state==='emerged'))) {
-      state='search'; title=t(settings.lang,'hunt.stairs'); detail=t(settings.lang,'hunt.stairsHelp');
-      range=(G.floor===1?'2F':'1F');
-      arrow=angleDiff(G.angle,Math.atan2(STAIR_ARRIVAL.y-G.y,STAIR_ARRIVAL.x-G.x));
-    }
+    state='explore';
+    title=t(settings.lang,'hunt.explore');
+    detail=t(settings.lang,'hunt.exploreHelp');
+    range='—';
+    arrow=0;
   } else if (G.hidden) { state='hidden'; title=t(settings.lang,'btn.exit'); detail=t(settings.lang,'hunt.exitHelp'); }
   else if (ready) {
     const first=ready.starter && G.captured===0;
@@ -823,10 +827,10 @@ function syncHuntUI() {
       state='approach'; title=t(settings.lang,'hunt.approach'); detail=t(settings.lang,'hunt.move');
     }
     if (guide?.blocked) detail=t(settings.lang,'hunt.wall');
-  } else if (G.ghosts.some(g=>g.floor!==G.floor && (g.state==='hidden'||g.state==='emerged'))) {
-    state='search'; title=t(settings.lang,'hunt.stairs'); detail=t(settings.lang,'hunt.stairsHelp');
-    range=(G.floor===1?'2F':'1F');
-    arrow=angleDiff(G.angle,Math.atan2(STAIR_ARRIVAL.y-G.y,STAIR_ARRIVAL.x-G.x));
+  } else {
+    // scoped but nothing within scopeDetect on this floor = silence
+    state='silent'; title=t(settings.lang,'hunt.silent'); detail=t(settings.lang,'hunt.silentHelp');
+    range='—'; arrow=0;
   }
   const panel=dom.huntPanel;
   panel.dataset.state=state;
@@ -1046,7 +1050,7 @@ function captureGhost(g) {
   dom.suctionFill.style.setProperty('--g', '0%');
   dom.btnSuction.classList.remove('active');
   updateHud();
-  const pendingClear = G.captured >= TOTAL_GHOSTS;
+  const pendingClear = G.captured >= (G.goal || TOTAL_GHOSTS);
   showCutin(g, entry, pendingClear);
   // Only idle portrait is needed after capture. Release high-res animation buffers.
   if (g.frames) { for(const key of Object.keys(g.frames)) { if(key!=='idle') delete g.frames[key]; } if(g.frames.idle) delete g.frames.idle.scopeFrame; }
@@ -1063,7 +1067,7 @@ function showCutin(g, entry, pendingClear) {
   const body = BODY_LABELS[entry.bodyType] || { ja: entry.familyJa, en: entry.familyEn };
   dom.cutinFamily.textContent = t(settings.lang, 'codex.family') + ': ' + (settings.lang === 'ja' ? body.ja : body.en);
   dom.cutinPlace.textContent = placeLine(entry);
-  dom.cutinCount.textContent = t(settings.lang, 'cutin.count', { n: G.captured, total: TOTAL_GHOSTS });
+  dom.cutinCount.textContent = t(settings.lang, 'cutin.count', { n: G.captured, total: G.goal || TOTAL_GHOSTS });
   dom.cutinSkip.textContent = t(settings.lang, 'cutin.skip');
   drawGhostPortrait(dom.cutinPortrait, g, { tint: rk === 'mutant' ? 'amber' : 'cyan' });
   dom.cutin.classList.remove('hidden');
@@ -1104,7 +1108,7 @@ function codexDetail(e) {
 }
 function renderCodexModal() {
   dom.codexTitle.textContent = t(settings.lang, 'codex.title');
-  dom.codexCount.textContent = t(settings.lang, 'codex.count', { n: G.codex.length, total: TOTAL_GHOSTS });
+  dom.codexCount.textContent = t(settings.lang, 'codex.count', { n: G.codex.length, total: G.goal || TOTAL_GHOSTS });
   dom.codexEmpty.hidden = G.codex.length > 0;
   dom.codexGrid.innerHTML = '';
   const entries = G.codex.slice().reverse();
@@ -1262,12 +1266,12 @@ function buildReleaseFx() {
 /** Evaluate the hourly quotas at game hour `h`. Returns true when the run ended. */
 function applyQuotaCheck(h) {
   if (G.screen !== 'playing') return false;
-  const qs = evaluateQuotas(h, G.captured);
+  const qs = evaluateQuotas(h, G.captured, G.quotas || quotasFor(G.clockMult));
   G.quota = qs;
   if (qs.failed) { updateClock(true); updateQuotaHud(); triggerRelease(qs.failed); return true; }
   if (h >= 4) {
     updateClock(true);
-    if (G.captured >= TOTAL_GHOSTS) clearGame();
+    if (G.captured >= (G.goal || TOTAL_GHOSTS)) clearGame();
     return true;
   }
   updateQuotaHud();
@@ -1277,7 +1281,8 @@ function applyQuotaCheck(h) {
 /** Release (defeat) — quota missed at 02:00 / 03:00 / 04:00. */
 function triggerRelease(fail) {
   if (G.screen !== 'playing') return;
-  G.quotaFail = fail || { hour: 4, need: TOTAL_GHOSTS, captured: G.captured, short: Math.max(0, TOTAL_GHOSTS - G.captured), key: 'quota.h3' };
+  const goal = G.goal || TOTAL_GHOSTS;
+  G.quotaFail = fail || { hour: 4, need: goal, captured: G.captured, short: Math.max(0, goal - G.captured), key: 'quota.h3' };
   G.screen = 'gameover';
   G.paused = false;
   G.scope = false;
@@ -1300,7 +1305,7 @@ function triggerRelease(fail) {
   dom.goSub.textContent = t(settings.lang, 'gameover.quotaSub', { label, need: f.need, got: f.captured, short: f.short });
   if (dom.goQuotaMain) dom.goQuotaMain.textContent = t(settings.lang, 'gameover.quotaMain', { label, need: f.need, got: f.captured });
   if (dom.goQuotaShort) dom.goQuotaShort.textContent = t(settings.lang, 'gameover.quotaShort', { short: f.short });
-  dom.goCaptured.textContent = `${G.captured} / ${TOTAL_GHOSTS}`;
+  dom.goCaptured.textContent = `${G.captured} / ${G.goal || TOTAL_GHOSTS}`;
   dom.goSpots.textContent = `${G.investigated} / ${TOTAL_SPOTS}`;
   dom.goFloor.textContent = `${G.maxFloor}F`;
   dom.goTime.textContent = timeTxt;
@@ -1313,8 +1318,9 @@ function triggerRelease(fail) {
 /** Legacy alias kept for older callers/debug paths. */
 function triggerTimeout() {
   const h = currentGameHour();
-  const qs = evaluateQuotas(h >= 4 ? 4 : h, G.captured);
-  triggerRelease(qs.failed || { hour: 4, need: TOTAL_GHOSTS, captured: G.captured, short: TOTAL_GHOSTS - G.captured, key: 'quota.h3' });
+  const goal = G.goal || TOTAL_GHOSTS;
+  const qs = evaluateQuotas(h >= 4 ? 4 : h, G.captured, G.quotas || quotasFor(G.clockMult));
+  triggerRelease(qs.failed || { hour: 4, need: goal, captured: G.captured, short: Math.max(0, goal - G.captured), key: 'quota.h3' });
 }
 
 function clearGame() {
@@ -1332,7 +1338,7 @@ function clearGame() {
   audio.stopSuction();
   audio.stopBgm(0.5);
   audio.clearSting();
-  dom.clCaptured.textContent = `${G.captured} / ${TOTAL_GHOSTS}`;
+  dom.clCaptured.textContent = `${G.captured} / ${G.goal || TOTAL_GHOSTS}`;
   dom.clSpots.textContent = `${G.investigated} / ${TOTAL_SPOTS}`;
   dom.clTime.textContent = fmtClock(currentGameHour());
   dom.clReal.textContent = formatEstimate(G.elapsed);
@@ -1720,25 +1726,34 @@ function update(dt, now) {
 }
 
 /* ------------- v0.3: target guide / EMF markers / mini radar ------------- */
-/** Hidden ghosts within this range raise the EMF reaction (spots + furniture). */
+/** v0.8: scope reaction radius. Zero while the naked eye is used (no EMF,
+ *  no reaction of any kind); through the scope it is a local scan radius
+ *  (scopeDetect × 0.62), so suspicious spots either react or stay silent. */
 function reactionRange(diff) {
-  return diff.scopeDetect * (G.scope ? 1.25 : 0.95);
+  return diff.scopeDetect * (G.scope ? 0.62 : 0);
 }
 
-/** Arrow + remaining distance toward the locked ghost / nearest uncaptured one. */
+/** Arrow + remaining distance toward the locked ghost / nearest reacting ghost.
+ *  v0.8: the guide only exists while scoped AND a ghost is within scopeDetect
+ *  on this floor. Naked eye gets null (no hidden direction cue), and a scope
+ *  with no ghost in range gets null too (= silence, no reaction). */
 function computeGuide() {
+  if (!G.scope) return null;
   let g = G.lockedGhost;
   if (g) {
     const d = Math.hypot(g.x - G.x, g.y - G.y);
     const rot = angleDiff(G.angle, Math.atan2(g.y - G.y, g.x - G.x));
     return { ghostIdx: g.idx, dist: d, rot, state: G.suctionHeld ? 'sucking' : 'locked', x: g.x, y: g.y };
   }
+  const R = reactionRange(G.diff);
+  if (R <= 0) return null;
   let best = null, bd = Infinity;
   for (const x of G.ghosts) {
     if (x.state === 'captured' || x.state === 'released' || x.floor !== G.floor) continue;
     const a = ghostAnchor(x);
     const px = x.state === 'emerged' ? x.x : a.x, py = x.state === 'emerged' ? x.y : a.y;
     const d = Math.hypot(px - G.x, py - G.y);
+    if (d > R) continue;
     if (d < bd) { bd = d; best = { g: x, px, py, d }; }
   }
   if (!best) return null;
@@ -1811,8 +1826,10 @@ function updateHuntRoute(dt) {
   }
 }
 
-/** High-reaction furniture / spots (hidden ghosts) for pulse markers + radar. */
+/** High-reaction furniture / spots (hidden ghosts) for pulse markers.
+ *  v0.8: only while the scope is raised — naked eye shows no reaction at all. */
 function computeEmfMarkers() {
+  if (!G.scope) return [];
   const diff = G.diff;
   const R = reactionRange(diff);
   const list = [];
@@ -1884,6 +1901,9 @@ function getRadarBg(floor) {
 
 let radarCtx = null;
 function drawMiniRadar(now) {
+  // v0.8: minimalist map — only the floor plan (rooms/hall/stairs) and the
+  // player's own position + facing. No ghost blips, no hidden-spot reaction
+  // pins, no hint ring, no route line.
   const cv = dom.miniRadar;
   if (!cv) return;
   if (!radarCtx) radarCtx = cv.getContext('2d');
@@ -1892,60 +1912,8 @@ function drawMiniRadar(now) {
   const tile = bg.tile, yOff = bg.yOff;
   c.clearRect(0, 0, S, S);
   c.drawImage(bg.cv, 0, 0);
-  const tsec = now / 1000;
   const toX = (x) => x * tile;
   const toY = (y) => yOff + y * tile;
-  const blips = [];
-  // EMF reaction points (hidden ghosts in furniture / spots)
-  for (const m of G.emfMarkers) {
-    const pulse = 0.5 + 0.5 * Math.sin(tsec * 7.5 + (m.furnIdx ?? m.spotIdx ?? 0) * 1.7);
-    const bx = toX(m.x), by = toY(m.y);
-    if (m.kind === 'furn') {
-      const s = 5 + 2.5 * pulse;
-      c.fillStyle = `rgba(255, 170, 70, ${(0.45 + 0.5 * m.reaction).toFixed(3)})`;
-      c.fillRect(bx - s / 2, by - s / 2, s, s);
-      c.strokeStyle = 'rgba(255, 235, 190, 0.95)'; c.lineWidth = 1.2;
-      c.strokeRect(bx - s / 2, by - s / 2, s, s);
-    } else {
-      const r = 3.5 + 2.5 * pulse;
-      c.strokeStyle = `rgba(255, 214, 120, ${(0.55 + 0.45 * m.reaction).toFixed(3)})`;
-      c.lineWidth = 1.8;
-      c.beginPath();
-      c.moveTo(bx, by - r); c.lineTo(bx + r, by); c.lineTo(bx, by + r); c.lineTo(bx - r, by); c.closePath();
-      c.stroke();
-    }
-    blips.push({ type: 'reaction', kind: m.kind, x: +m.x.toFixed(2), y: +m.y.toFixed(2), d: +m.d.toFixed(2), reaction: +m.reaction.toFixed(2) });
-  }
-  // emerged ghosts on this floor: blinking red-orange dot
-  for (const g of G.ghosts) {
-    if (g.state !== 'emerged' || g.floor !== G.floor) continue;
-    const a = 0.5 + 0.5 * Math.sin(tsec * 9 + g.idx * 1.3);
-    const r = 4 + 1.6 * a;
-    c.fillStyle = `rgba(255, 96, 110, ${(0.55 + 0.45 * a).toFixed(3)})`;
-    c.beginPath(); c.arc(toX(g.x), toY(g.y), r, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = 'rgba(255, 220, 220, 0.9)'; c.lineWidth = 1.2; c.stroke();
-    blips.push({ type: 'emerged', ghostIdx: g.idx, x: +g.x.toFixed(2), y: +g.y.toFixed(2), d: +Math.hypot(g.x - G.x, g.y - G.y).toFixed(2) });
-  }
-  // hint target (gold pulsing ring on this floor; other floors → DOM flag)
-  let hintHere = false;
-  if (G.hintTarget && now < G.hintUntil && G.hintTarget.floor === G.floor) {
-    hintHere = true;
-    const a = 0.5 + 0.5 * Math.sin(tsec * 12);
-    const r = 6 + 3 * a;
-    c.strokeStyle = `rgba(255, 220, 110, ${(0.65 + 0.35 * a).toFixed(3)})`;
-    c.lineWidth = 2.2;
-    c.beginPath(); c.arc(toX(G.hintTarget.x), toY(G.hintTarget.y), r, 0, Math.PI * 2); c.stroke();
-    c.fillStyle = 'rgba(255, 236, 170, 0.95)';
-    c.beginPath(); c.arc(toX(G.hintTarget.x), toY(G.hintTarget.y), 3, 0, Math.PI * 2); c.fill();
-    blips.push({ type: 'hint', x: +G.hintTarget.x.toFixed(2), y: +G.hintTarget.y.toFixed(2) });
-  }
-  // Doorway route to a hidden target behind a wall.
-  if(G.huntRoute.length>0){
-    c.strokeStyle='rgba(111,255,213,.95)'; c.lineWidth=2.6; c.setLineDash([5,3]);
-    c.beginPath();c.moveTo(toX(G.x),toY(G.y));
-    for(const p of G.huntRoute)c.lineTo(toX(p.x),toY(p.y));
-    c.stroke();c.setLineDash([]);
-  }
   // player arrow + view cone
   c.save();
   c.translate(toX(G.x), toY(G.y));
@@ -1966,12 +1934,11 @@ function drawMiniRadar(now) {
   const fTxt = `${G.floor}F`;
   if (dom.radarFloor.textContent !== fTxt) dom.radarFloor.textContent = fTxt;
   dom.radarBox.classList.toggle('f2', G.floor === 2);
-  const hintOther = !!(G.hintTarget && now < G.hintUntil && G.hintTarget.floor !== G.floor);
-  dom.radarHintFlag.hidden = !hintOther;
+  if (dom.radarHintFlag) dom.radarHintFlag.hidden = true;
   G.radarInfo = {
     floor: G.floor, drawn: true, width: cv.width, height: cv.height,
     cssW: dom.radarBox.clientWidth, cssH: dom.radarBox.clientHeight,
-    blips, hintHere, hintOtherFloor: hintOther,
+    blips: [], hintHere: false, hintOtherFloor: false,
     player: { x: +G.x.toFixed(2), y: +G.y.toFixed(2), angle: +G.angle.toFixed(3) },
   };
 }
@@ -2031,9 +1998,7 @@ function drawMarkers(now) {
     const d = R * 0.46;
     ctx.fillStyle = `rgba(255, 240, 200, ${Math.min(1, a + 0.18).toFixed(3)})`;
     ctx.beginPath(); ctx.moveTo(cx, cy - d); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - d, cy); ctx.closePath(); ctx.fill();
-    const txt = G.scope
-      ? `${t(settings.lang,'hunt.marker')} ${m.d.toFixed(1)}m`
-      : t(settings.lang,'hunt.nakedMarker');
+    const txt = `${t(settings.lang,'hunt.marker')} ${m.d.toFixed(1)}m`;
     ctx.font = '700 10px ui-monospace, Menlo, Consolas, monospace';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const tw = ctx.measureText(txt).width + 10;
@@ -2078,12 +2043,17 @@ function buildSprites(now, pose) {
   const camFloor = G.floor;
   const tsec = G.timeSec;
   const inScope = G.scope;
+  // v0.8 probe counters (debug/QA): naked eye must emit zero ghost / aura / spot marks
+  const info = { ghosts: 0, auras: 0, spotMarks: 0, hint: 0 };
+  G.spriteInfo = info;
   const nozzle = pose ? { nx: (pose.muzzle.x / renderer.cssW) * renderer.rw, ny: (pose.muzzle.y / renderer.cssH) * renderer.rh } : null;
 
-  // ghosts
+  // ghosts — v0.8: visible only through the scope; naked eye shows nothing
   for (const g of G.ghosts) {
+    if (!inScope) continue;
     if (g.state !== 'emerged') continue;
     if (g.floor !== camFloor) continue;
+    info.ghosts++;
     const age = (now - g.revealedAt) / 1000;
     const grow = clamp(age * 2.6, 0, 1);
     const hover = g.hoverHeight + 0.035 * Math.sin(tsec * 2.1 + g.bobPhase) + 0.012*Math.sin(tsec*5.7+g.glowPhase);
@@ -2232,7 +2202,8 @@ function buildSprites(now, pose) {
       sprite: markerSprites.shadow, x: f.x, y: f.y,
       zBase: -0.5 * shadowH, height: shadowH, alpha: 0.6, brightness: 0.0, fogAmt: 0.04,
     });
-    if (haunted && dist < hotR) {
+    if (inScope && haunted && dist < hotR) {
+      info.auras++;
       const topZ = (f.boxTop || f.height) * k;
       const p = 1 + 0.30 * Math.sin(tsec * 5.5 + f.idx);
       const hot = 1 - dist / hotR;
@@ -2245,8 +2216,9 @@ function buildSprites(now, pose) {
     }
   }
 
-  // hint target aura (same floor only)
+  // hint target aura (same floor only) — explicit player action, allowed naked
   if (G.hintTarget && now < G.hintUntil && G.hintTarget.floor === camFloor) {
+    info.hint = 1;
     const p = 1 + 0.3 * Math.sin(tsec * 5.5);
     out.push({
       sprite: markerSprites.aura,
@@ -2255,35 +2227,39 @@ function buildSprites(now, pose) {
     });
   }
 
-  // spot markers
-  const marks = [];
-  const range = inScope ? 8.5 : 5.0;
-  const spotScan = Math.max(range, hotR);
-  for (const s of SPOTS) {
-    if (s.floor !== camFloor) continue;
-    const dx = s.x - G.x, dy = s.y - G.y;
-    const d2 = dx * dx + dy * dy;
-    if (d2 > spotScan * spotScan) continue;
-    const d = Math.sqrt(d2);
-    if (s.ghostId !== null) {
-      const g = G.ghosts[s.ghostId];
-      if (g && g.state === 'hidden' && ((inScope && d < G.diff.scopeDetect) || d < hotR)) {
-        const hot = 1 - Math.min(1, d / hotR);
-        const p = 1 + 0.32 * Math.sin(tsec * 5 + s.idx);
-        marks.push({ d, s: { sprite: markerSprites.aura, x: s.x, y: s.y, zBase: Math.max(0.12, s.z), height: 0.18 * p, alpha: 0.13 + 0.12 * hot, brightness: 0.95, fogAmt: 0.2 } });
-        continue;
+  // spot markers — v0.8: only visible through the scope (naked eye = plain room)
+  if (inScope) {
+    const marks = [];
+    const range = 8.5;
+    const spotScan = Math.max(range, hotR);
+    for (const s of SPOTS) {
+      if (s.floor !== camFloor) continue;
+      const dx = s.x - G.x, dy = s.y - G.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > spotScan * spotScan) continue;
+      const d = Math.sqrt(d2);
+      if (s.ghostId !== null) {
+        const g = G.ghosts[s.ghostId];
+        if (g && g.state === 'hidden' && d < reactionRange(G.diff)) {
+          info.auras++;
+          const hot = 1 - Math.min(1, d / hotR);
+          const p = 1 + 0.32 * Math.sin(tsec * 5 + s.idx);
+          marks.push({ d, s: { sprite: markerSprites.aura, x: s.x, y: s.y, zBase: Math.max(0.12, s.z), height: 0.18 * p, alpha: 0.13 + 0.12 * hot, brightness: 0.95, fogAmt: 0.2 } });
+          continue;
+        }
+      }
+      if (d > range) continue;
+      if (s.investigated) {
+        if (d < 4.2) marks.push({ d, s: { sprite: markerSprites.seal, x: s.x, y: s.y, zBase: Math.max(0.08, s.z), height: 0.11, alpha: 0.34, brightness: 0.9, fogAmt: 0.3 } });
+      } else {
+        marks.push({ d, s: { sprite: markerSprites.diamond, x: s.x, y: s.y, zBase: Math.max(0.08, s.z), height: 0.13, alpha: Math.max(0.26, 0.78 - d * 0.09), brightness: 1.0, fogAmt: 0.3 } });
       }
     }
-    if (d > range) continue;
-    if (s.investigated) {
-      if (d < 4.2) marks.push({ d, s: { sprite: markerSprites.seal, x: s.x, y: s.y, zBase: Math.max(0.08, s.z), height: 0.11, alpha: 0.34, brightness: 0.9, fogAmt: 0.3 } });
-    } else if (inScope || d < 4.4) {
-      marks.push({ d, s: { sprite: markerSprites.diamond, x: s.x, y: s.y, zBase: Math.max(0.08, s.z), height: 0.13, alpha: Math.max(0.26, 0.78 - d * 0.09), brightness: 1.0, fogAmt: 0.3 } });
-    }
+    marks.sort((a, b) => a.d - b.d);
+    const cap = Math.min(marks.length, 20);
+    info.spotMarks = cap;
+    for (let i = 0; i < cap; i++) out.push(marks[i].s);
   }
-  marks.sort((a, b) => a.d - b.d);
-  const cap = Math.min(marks.length, 20);
-  for (let i = 0; i < cap; i++) out.push(marks[i].s);
   return out;
 }
 
@@ -2314,7 +2290,7 @@ function renderGame(now) {
   const pose = viewmodel.computePose(renderer.cssW, renderer.cssH, vmState);
   vmState.ghostScreen = null;
   const sprites = buildSprites(now, pose);
-  renderer.render(cam, textures, sprites, G.debugHideFurniture ? [] : FURNITURE);
+  renderer.render(cam, textures, sprites, G.debugHideFurniture ? [] : SCENE3D);
   // project the locked ghost onto the screen for the suction beam / lens FX
   if (G.scope && G.lockedGhost) {
     const g = G.lockedGhost;
@@ -2402,21 +2378,14 @@ function syncDynamicDom(now) {
   dom.scopeOverlay.classList.toggle('glitch', now < G.glitchUntil);
 
   // --- scope overlay ---
-  // nearest target for direction sensor = nearest uncaptured ghost (any floor)
-  let nearest = null, nd = 99;
-  for (const g of G.ghosts) {
-    if (g.state === 'captured' || g.state === 'released') continue;
-    const a = ghostAnchor(g);
-    const px = g.state === 'emerged' ? g.x : a.x;
-    const py = g.state === 'emerged' ? g.y : a.y;
-    const d = Math.hypot(px - G.x, py - G.y) + (g.floor !== G.floor ? 12 : 0);
-    if (d < nd) { nd = d; nearest = { g, px, py, d }; }
-  }
-  if (nearest) {
-    const want = Math.atan2(nearest.py - G.y, nearest.px - G.x);
+  // v0.8: reaction only exists for a ghost within scopeDetect on this floor
+  // (G.guide is null otherwise = silence, no direction / distance shown).
+  const sg = G.guide ? G.ghosts[G.guide.ghostIdx] : null;
+  if (sg) {
+    const want = Math.atan2(G.guide.y - G.y, G.guide.x - G.x);
     const rot = angleDiff(G.angle, want);
     dom.sensorArrow.style.setProperty('--rot', `${(rot * 180 / Math.PI).toFixed(1)}deg`);
-    dom.sensorDist.textContent = nearest.g.floor === G.floor ? `${nearest.d.toFixed(1)}m` : `${nearest.g.floor}F`;
+    dom.sensorDist.textContent = `${G.guide.dist.toFixed(1)}m`;
     G.bearingRot = rot;
     G.hasTarget = true;
   } else {
@@ -2438,15 +2407,16 @@ function syncDynamicDom(now) {
     }
     const maxD = G.diff.lockRange;
     const p = distM === null ? 0 : clamp(distM / maxD, 0, 1);
-    if (dom.smArrow) dom.smArrow.style.setProperty('--rot', `${(rot * 180 / Math.PI).toFixed(1)}deg`);
+    if (dom.smArrow) dom.smArrow.style.setProperty('--rot', `${(distM === null ? 0 : rot * 180 / Math.PI).toFixed(1)}deg`);
     const dtxt = distM === null ? '--.-m' : `${distM.toFixed(2)}m`;
     if (dom.smDist && dom.smDist.textContent !== dtxt) dom.smDist.textContent = dtxt;
     if (dom.smMarker) dom.smMarker.style.setProperty('--p', `${(p * 100).toFixed(1)}%`);
     if (dom.scopeMeter) {
       dom.scopeMeter.classList.toggle('locked', !!dg);
       dom.scopeMeter.classList.toggle('in-range', distM !== null && distM <= ABSORB_RANGE + 1e-6);
+      dom.scopeMeter.classList.toggle('no-signal', distM === null);
     }
-    G.scopeMeterInfo = { dist: distM, distTxt: dtxt, pct: +(p * 100).toFixed(1), rot: +rot.toFixed(3), maxD, locked: !!dg };
+    G.scopeMeterInfo = { dist: distM, distTxt: dtxt, pct: +(p * 100).toFixed(1), rot: +(distM === null ? 0 : rot).toFixed(3), maxD, locked: !!dg, signal: distM !== null };
   }
   // analog needle gauge swings with the EMF / aura level
   if (dom.scopeNeedle) {
@@ -2610,6 +2580,16 @@ function fillLanguageSelects() {
   }
 }
 
+// v0.8: title / howto / clock notes follow the selected clock-speed quotas
+function localizeQuotaCopy() {
+  const cs = CLOCK_SPEEDS.find((c) => c.id === settings.clock) || CLOCK_SPEEDS[0];
+  const qs = quotasFor(cs.mult);
+  const vars = { goal: qs[2].need, q1: qs[0].need, q2: qs[1].need, q3: qs[2].need, t: formatEstimate(clockSecondsTotal(cs.mult)) };
+  for (const key of ['title.desc', 'howto.goal.b', 'howto.quota.b', 'clock.note', 'clear.sub']) {
+    document.querySelectorAll(`[data-i18n="${key}"]`).forEach((el) => { el.textContent = t(settings.lang, key, vars); });
+  }
+}
+
 function refreshSetupUi() {
   const lang = settings.lang;
   document.querySelectorAll('#diffSel button, #setDiffSel button').forEach((b) => {
@@ -2629,6 +2609,7 @@ function refreshSetupUi() {
   const note = t(lang, 'clock.est', { t: formatEstimate(clockSecondsTotal(cur.mult)) });
   if (dom.clockNote) dom.clockNote.textContent = note;
   if (dom.clockNote2) dom.clockNote2.textContent = note;
+  localizeQuotaCopy();
   document.querySelectorAll('#soundSel button').forEach((b) => {
     b.classList.toggle('active', (b.dataset.sound === 'on') === settings.sound);
   });
@@ -2646,6 +2627,7 @@ function applyLanguage() {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(settings.lang, el.dataset.i18n);
   });
+  localizeQuotaCopy();
   updateHud();
   refreshSetupUi();
   promptCache = { mode: 'init', text: '', icon: '' };
@@ -2960,12 +2942,13 @@ function debugFaceSpot(idx) {
 
 function installDebugApi() {
   window.__midnight50 = {
-    version: '0.7.0',
+    version: '0.8.0',
     spots: SPOTS,
     furniture: FURNITURE,
+    stairs3D: STAIRS3D,
     areas: AREAS,
     config: {
-      CLOCK_BASE_TOTAL_SECONDS, CLOCK_SPEEDS, DIFFICULTIES, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, PLAYER_RADIUS, QUOTAS,
+      CLOCK_BASE_TOTAL_SECONDS, CLOCK_SPEEDS, DIFFICULTIES, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, PLAYER_RADIUS, QUOTAS, QUOTAS_BY_MULT,
       MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE,
       BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE,
       LOCK_ACQ_MULT, LOCK_GRACE_SEC, ABSORB_RANGE,
@@ -2980,6 +2963,9 @@ function installDebugApi() {
         clockId: G.clockId,
         clockMult: G.clockMult,
         totalSec: G.totalSec,
+        goal: G.goal || TOTAL_GHOSTS,
+        quotas: (G.quotas || quotasFor(G.clockMult)).map((q) => ({ hour: q.hour, need: q.need, key: q.key })),
+        spriteInfo: { ...G.spriteInfo },
         elapsed: G.elapsed,
         gameHour: currentGameHour(),
         hints: G.hints,
@@ -3172,7 +3158,8 @@ function installDebugApi() {
       /** Mark `n` ghosts as captured without cut-ins (quota rule tests). */
       simulateCaptured(n) {
         if (G.screen !== 'playing') return false;
-        n = clamp(Math.floor(n), 0, TOTAL_GHOSTS);
+        const goal = G.goal || TOTAL_GHOSTS;
+        n = clamp(Math.floor(n), 0, goal);
         // replay from a clean slate so exactly n ghosts count as captured
         for (const g of G.ghosts) g.state = g.state === 'released' ? 'released' : 'hidden';
         G.codex = [];
@@ -3186,11 +3173,14 @@ function installDebugApi() {
         }
         G.captured = done;
         updateHud();
-        if (G.captured >= TOTAL_GHOSTS) clearGame();
+        if (G.captured >= goal) clearGame();
         return G.captured;
       },
-      /** Pure quota evaluation for rule tests. */
-      quotaEval(hourFloat, captured) { return evaluateQuotas(hourFloat, captured); },
+      /** Pure quota evaluation for rule tests. `mult` selects the clock-speed table. */
+      quotaEval(hourFloat, captured, mult) {
+        const m = mult === undefined ? (G.clockMult || 1) : mult;
+        return evaluateQuotas(hourFloat, captured, quotasFor(m));
+      },
       ghostSprites() { return ghostSpriteStatus(); },
       setTimeScale(v) { G.debugTimeScale = v; },
       setQuality(q) { if (renderer) renderer.setQuality(q); return renderer ? renderer.quality : null; },

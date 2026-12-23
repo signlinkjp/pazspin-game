@@ -635,7 +635,10 @@ body.no-touch .scope-bottom { top: calc(46% + var(--scopeR) + 16px); }
 .setup-label { font-size: 0.64rem; letter-spacing: 0.1em; color: #b3aecb; margin-bottom: 5px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .setup-note { color: #8fe9f5; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.6rem; letter-spacing: 0; }
 .seg { display: grid; gap: 4px; }
-.seg-diff, .seg-clock { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.seg-diff { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.seg-clock { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+.seg-clock button { padding-left: 0; padding-right: 0; font-size: min(0.6rem, 12px); letter-spacing: -0.01em; }
+.seg-clock button small.clock-est { font-size: 0.5rem; }
 .seg button {
   font: inherit; font-size: min(0.64rem, 13px); padding: 7px 2px; border-radius: 10px; line-height: 1.15;
   border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04);
@@ -1159,6 +1162,10 @@ body.no-touch .scope-overlay .scope-right, .scope-overlay .scope-right { bottom:
 #huntRange { font-family:ui-monospace,monospace; font-size:12px; font-weight:800; white-space:nowrap; flex:none; }
 .hunt-detail { font-size:clamp(11px,3vw,14px); margin-top:6px;color:#dbeaf5;overflow-wrap:anywhere; }
 .hunt-panel[data-state="signal"] { --hunt-color:#ffd166;border-color:#bba161; }
+.hunt-panel[data-state="explore"] .hunt-direction,
+.hunt-panel[data-state="silent"] .hunt-direction { display:none; }
+.hunt-panel[data-state="silent"] { --hunt-color:#8fa3b5; border-color:#46586a; }
+.hunt-panel[data-state="silent"] .hunt-detail { color:#9fb0c0; }
 .hunt-panel[data-state="ready"] { --hunt-color:#96ffd1;border-color:#80eebc; box-shadow:0 0 18px rgba(124,255,205,.22); }
 .hunt-panel[data-state="capturing"] { --hunt-color:#fff2a8; border-color:#ffe88d; }
 .hunt-panel[data-state="ready"] .hunt-direction, .hunt-panel[data-state="capturing"] .hunt-direction { background:rgba(130,255,190,.16); }
@@ -1302,6 +1309,10 @@ body.no-touch .scope-overlay .scope-right, .scope-overlay .scope-right { bottom:
 .scope-meter.locked .sm-read b { color: #ffe08a; }
 .scope-meter.in-range .sm-read b { color: #9bffd0; }
 .scope-meter.in-range .sm-arrow { color: #9bffd0; text-shadow: 0 0 8px rgba(130, 255, 190, 0.9); }
+.scope-meter.no-signal { border-color: rgba(120, 140, 160, 0.4); box-shadow: none; }
+.scope-meter.no-signal .sm-arrow,
+.scope-meter.no-signal .sm-marker { opacity: 0.22; }
+.scope-meter.no-signal .sm-read b { color: #8b9aa8; text-shadow: none; }
 .sm-scale { position: relative; width: 142px; height: 34px; flex: none; }
 .sm-track {
   position: absolute; left: 5px; right: 5px; top: 13px; height: 6px; border-radius: 4px;

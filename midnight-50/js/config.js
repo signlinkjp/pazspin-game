@@ -2,17 +2,17 @@
 //  MIDNIGHT 50 — TUNING CENTER
 //  ★ 1×のとき、ゲーム内時計 01:00 → 04:00 (3時間) に使う実時間（秒）。
 //    ここ1箇所を変えるだけで全時計モードの実時間が一括で変わります。
-//    v0.7: 1時間ノルマ15体 / 2時間30体 / 3時間50体がスリリングに達成可能な
-//    15分（×1.0）に調整（×1.25=12:00 / ×1.5=10:00 / ×2.0=7:30）。
+//    v0.8: 怖がりながらじっくり探す「じっくりモード」を30分前後に。
+//    ×1.0=30:00（1h=10分） / ×1.25=24:00 / ×1.5=20:00 / ×2.0=15:00 / ×3.0=10:00。
 // ============================================================================
-export const CLOCK_BASE_TOTAL_SECONDS = 900; // 15:00 at ×1.0 (game: 12:00 at ×1.25 / 10:00 at ×1.5 / 7:30 at ×2)
+export const CLOCK_BASE_TOTAL_SECONDS = 1800; // 30:00 at ×1.0 (×1.25=24:00 / ×1.5=20:00 / ×2=15:00 / ×3=10:00)
 
 export const TOTAL_GHOSTS = 50;
 export const ABSORB_RANGE = 1.0; // world tiles = metres; all difficulty levels
 export const HINTS_PER_HOUR = 3;
 export const MAX_HINTS = 9;
 
-// v0.7 hourly quotas: by 02:00 ≥15 sealed, by 03:00 ≥30, by 04:00 all 50.
+// v0.7 hourly quotas at ×1.0: by 02:00 ≥15 sealed, by 03:00 ≥30, by 04:00 all 50.
 // Missing a deadline releases every captured ghost immediately (defeat).
 export const QUOTAS = [
   { hour: 2, need: 15, key: 'quota.h1' },
@@ -20,12 +20,40 @@ export const QUOTAS = [
   { hour: 4, need: 50, key: 'quota.h3' },
 ];
 
+// v0.8 speed-linked quotas / goals: [by 02:00, by 03:00, by 04:00].
+// Faster clock = shorter real time, so the required total scales to match.
+//   ×1.0  (30:00, 1h=10:00): 15 / 30 / 50  (goal 50 · 36 s per ghost)
+//   ×1.25 (24:00, 1h= 8:00): 15 / 30 / 50  (goal 50 · 28.8 s per ghost)
+//   ×1.5  (20:00, 1h= 6:40): 15 / 30 / 50  (goal 50 · 24 s per ghost)
+//   ×2.0  (15:00, 1h= 5:00): 12 / 24 / 36  (goal 36 · 25 s per ghost)
+//   ×3.0  (10:00, 1h= 3:20): 10 / 20 / 30  (goal 30 · 20 s per ghost)
+export const QUOTAS_BY_MULT = {
+  1: [15, 30, 50],
+  1.25: [15, 30, 50],
+  1.5: [15, 30, 50],
+  2: [12, 24, 36],
+  3: [10, 20, 30],
+};
+export function quotasFor(mult) {
+  const arr = QUOTAS_BY_MULT[mult] || QUOTAS_BY_MULT[1];
+  return [
+    { hour: 2, need: arr[0], key: 'quota.h1' },
+    { hour: 3, need: arr[1], key: 'quota.h2' },
+    { hour: 4, need: arr[2], key: 'quota.h3' },
+  ];
+}
+export function goalFor(mult) {
+  const arr = QUOTAS_BY_MULT[mult] || QUOTAS_BY_MULT[1];
+  return arr[arr.length - 1];
+}
+
 // Clock speed multipliers (selectable in title / settings).
 export const CLOCK_SPEEDS = [
   { id: 'x1', mult: 1.0 },
   { id: 'x125', mult: 1.25 },
   { id: 'x15', mult: 1.5 },
   { id: 'x2', mult: 2.0 },
+  { id: 'x3', mult: 3.0 },
 ];
 
 // Difficulty tunes HOW ghosts hide and HOW hard they are to find / seal.

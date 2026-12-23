@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>MIDNIGHT 50 — 1:00→4:00</title>
-  <link rel="stylesheet" href="css/style.css?v=0.7.0" />
+  <link rel="stylesheet" href="css/style.css?v=0.8.0" />
 </head>
 <body>
 <div id="app">
@@ -41,7 +41,7 @@
     </div>
     <div class="hud-chips">
       <div class="chip chip-ghost" id="chipGhost" title="">
-        <span class="chip-ico">👻</span><span class="chip-num"><b id="numGhost">0</b>/50</span>
+        <span class="chip-ico">👻</span><span class="chip-num"><b id="numGhost">0</b>/<span id="numGhostTotal">50</span></span>
       </div>
       <div class="chip chip-hint" id="chipHint" title="">
         <span class="chip-ico">💡</span><span class="chip-num" id="numHint">3</span>
@@ -57,8 +57,8 @@
     <!-- v0.3: mini radar (always on, auto floor, tap-through) -->
     <div class="radar-row">
       <div class="hunt-panel" id="huntPanel" data-state="search">
-        <div class="hunt-head"><span class="hunt-direction"><span id="huntArrow">▲</span></span><strong id="huntTitle">ゴースト探索</strong><span id="huntRange">—</span></div>
-        <div id="huntDetail" class="hunt-detail">反応に向かって移動</div>
+        <div class="hunt-head"><span class="hunt-direction"><span id="huntArrow">▲</span></span><strong id="huntTitle">探索中</strong><span id="huntRange">—</span></div>
+        <div id="huntDetail" class="hunt-detail">怪しい場所をスコープでのぞく</div>
         <div id="huntProgress" class="hunt-progress" hidden><div id="huntProgressFill"></div></div>
       </div>
       <div class="radar-box" id="radarBox">
@@ -156,7 +156,7 @@
       <div class="scope-label" id="scopeTargetLabel">TARGET</div>
       <div id="scopeTarget" class="scope-target">— NO SIGNAL —</div>
       <div id="scopeDist" class="scope-dist">DIST --.-m</div>
-      <div id="scopePrompt" class="scope-prompt">HOLD ABSORB</div>
+      <div id="scopePrompt" class="scope-prompt">HOLD BUSTERS</div>
     </div>
     <div id="lockReticle" class="lock-reticle hidden">
       <div class="lock-corner lc-tl"></div><div class="lock-corner lc-tr"></div>
@@ -167,7 +167,7 @@
         <circle id="lockRing" cx="50" cy="50" r="42" class="lock-ring-fg"/>
       </svg>
       <div class="lock-pct" id="lockPct">0%</div>
-      <div class="lock-hint" id="lockHint">HOLD ✴ ABSORB</div>
+      <div class="lock-hint" id="lockHint">HOLD ✴ BUSTERS</div>
     </div>
     <!-- v0.3: target direction arrow + remaining distance (cyan → amber / white on lock) -->
     <div id="targetGuide" class="target-guide hidden" aria-hidden="true">
@@ -207,7 +207,7 @@
       </button>
       <button id="btnSuction" class="act-btn act-suction" type="button">
         <span class="suction-ring"></span>
-        <span class="act-ico">✴</span><span class="act-txt" id="suctionLabel">吸引</span>
+        <span class="act-ico">✴</span><span class="act-txt" id="suctionLabel">バスターズ</span>
         <span id="suctionFill" class="suction-fill"></span>
       </button>
     </div>
@@ -235,7 +235,7 @@
 
     <div class="title-content">
       <div class="title-topline">
-        <span class="brand-chip">T-maks original horror · Web v0.7.0</span>
+        <span class="brand-chip">T-maks original horror · Web v0.8.0</span>
         <label class="lang-mini">
           <span aria-hidden="true">🌐</span>
           <select id="titleLang" aria-label="Language"></select>
@@ -268,6 +268,7 @@
             <button type="button" data-clock="x125"><b data-i18n="clock.x125">×1.25</b><small class="clock-est" data-mult="1.25"></small></button>
             <button type="button" data-clock="x15"><b data-i18n="clock.x15">×1.5</b><small class="clock-est" data-mult="1.5"></small></button>
             <button type="button" data-clock="x2"><b data-i18n="clock.x2">×2.0</b><small class="clock-est" data-mult="2.0"></small></button>
+            <button type="button" data-clock="x3"><b data-i18n="clock.x3">×3.0</b><small class="clock-est" data-mult="3.0"></small></button>
           </div>
           <p class="clock-note" data-i18n="clock.note">時計は 01:00 → 04:00。倍率で進み方が変わり、1時間ごとにヒントが3つ補充されます（最大9）。</p>
         </div>
@@ -362,6 +363,7 @@
           <button type="button" data-clock="x125"><b data-i18n="clock.x125">×1.25</b><small class="clock-est" data-mult="1.25"></small></button>
           <button type="button" data-clock="x15"><b data-i18n="clock.x15">×1.5</b><small class="clock-est" data-mult="1.5"></small></button>
           <button type="button" data-clock="x2"><b data-i18n="clock.x2">×2.0</b><small class="clock-est" data-mult="2.0"></small></button>
+          <button type="button" data-clock="x3"><b data-i18n="clock.x3">×3.0</b><small class="clock-est" data-mult="3.0"></small></button>
         </div>
         <p class="clock-note" data-i18n="clock.note"></p>
       </div>
@@ -371,7 +373,7 @@
         <p id="setAudioBody" data-i18n="set.audioBody"></p>
         <h3 data-i18n="set.techTitle">技術</h3>
         <p id="setTechBody" data-i18n="set.techBody"></p>
-        <p class="set-version" data-i18n="set.version">v0.6.1 · Web</p>
+        <p class="set-version" data-i18n="set.version">v0.8.0 · Web</p>
       </div>
 
       <div class="panel-actions">
@@ -472,7 +474,7 @@
   </section>
 </div>
 
-<script type="module" src="js/game.js?v=0.7.0"></script>
+<script type="module" src="js/game.js?v=0.8.0"></script>
 </body>
 </html>
 

@@ -1,25 +1,30 @@
 // ============================================================================
-//  MIDNIGHT 50 — v0.7 pure quota rules (no DOM, no state)
+//  MIDNIGHT 50 — v0.8 pure quota rules (no DOM, no state)
 //  Game clock 01:00 → 04:00 (3 game hours = CLOCK_BASE_TOTAL_SECONDS at ×1.0).
-//    • by 02:00 (1 hour elapsed)  : captured >= 15  (else RELEASE = defeat)
-//    • by 03:00 (2 hours elapsed) : captured >= 30  (else RELEASE = defeat)
-//    • by 04:00 (final, 3 hours)  : captured >= 50  (clear; else RELEASE)
+//    • by 02:00 (1 hour elapsed)  : captured >= q1  (else RELEASE = defeat)
+//    • by 03:00 (2 hours elapsed) : captured >= q2  (else RELEASE = defeat)
+//    • by 04:00 (final, 3 hours)  : captured >= q3  (clear; else RELEASE)
+//  v0.8: the quota table is chosen by the clock speed (quotasFor(mult)), with
+//  ×1.0 = 1800 s (30:00 · 1h=10:00) so the careful “じっくり” mode lasts ~30 min:
+//    ×1.0 15/30/50 · ×1.25 15/30/50 · ×1.5 15/30/50 · ×2 12/24/36 · ×3 10/20/30.
 // ============================================================================
 
-import { QUOTAS } from './config.js?v=0.7.0';
+import { QUOTAS } from './config.js?v=0.8.0';
 
 /**
  * Evaluate every deadline against the current game hour (1..4 float).
+ * `quotas` defaults to the ×1.0 table.
  * Returns:
  *   failed  : null | { hour, need, captured, short, key }  (first missed deadline)
  *   next    : null | { hour, need, captured, remaining, met, key } (next deadline ahead)
  *   cleared : number[]  (deadline hours already met and passed)
  */
-export function evaluateQuotas(hourFloat, captured) {
+export function evaluateQuotas(hourFloat, captured, quotas = QUOTAS) {
+  const table = Array.isArray(quotas) && quotas.length ? quotas : QUOTAS;
   const cleared = [];
   let next = null;
   let failed = null;
-  for (const q of QUOTAS) {
+  for (const q of table) {
     const reached = hourFloat >= q.hour - 1e-9;
     if (reached) {
       if (captured < q.need) {
