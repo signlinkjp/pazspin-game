@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>MIDNIGHT 50 — 1:00→4:00</title>
-  <link rel="stylesheet" href="css/style.css?v=0.4.1" />
+  <link rel="stylesheet" href="css/style.css?v=0.5.0" />
 </head>
 <body>
 <div id="app">
@@ -56,6 +56,11 @@
 
     <!-- v0.3: mini radar (always on, auto floor, tap-through) -->
     <div class="radar-row">
+      <div class="hunt-panel" id="huntPanel" data-state="search">
+        <div class="hunt-head"><span class="hunt-direction"><span id="huntArrow">▲</span></span><strong id="huntTitle">ゴースト探索</strong><span id="huntRange">—</span></div>
+        <div id="huntDetail" class="hunt-detail">反応に向かって移動</div>
+        <div id="huntProgress" class="hunt-progress" hidden><div id="huntProgressFill"></div></div>
+      </div>
       <div class="radar-box" id="radarBox">
         <canvas id="miniRadar" width="240" height="240" aria-hidden="true"></canvas>
         <span id="radarFloor" class="radar-floor">1F</span>
@@ -193,7 +198,7 @@
       </button>
       <button id="btnSuction" class="act-btn act-suction" type="button">
         <span class="suction-ring"></span>
-        <span class="act-ico">✴</span><span class="act-txt" data-i18n="btn.suction">吸引</span>
+        <span class="act-ico">✴</span><span class="act-txt" id="suctionLabel">吸引</span>
         <span id="suctionFill" class="suction-fill"></span>
       </button>
     </div>
@@ -221,7 +226,7 @@
 
     <div class="title-content">
       <div class="title-topline">
-        <span class="brand-chip">T-maks original horror · Web v0.4</span>
+        <span class="brand-chip">T-maks original horror · Web v0.5</span>
         <label class="lang-mini">
           <span aria-hidden="true">🌐</span>
           <select id="titleLang" aria-label="Language"></select>
@@ -359,7 +364,7 @@
         <p id="setAudioBody" data-i18n="set.audioBody"></p>
         <h3 data-i18n="set.techTitle">技術</h3>
         <p id="setTechBody" data-i18n="set.techBody"></p>
-        <p class="set-version" data-i18n="set.version">v0.4 · Web</p>
+        <p class="set-version" data-i18n="set.version">v0.5 · Web</p>
       </div>
 
       <div class="panel-actions">
@@ -459,7 +464,7 @@
   </section>
 </div>
 
-<script type="module" src="js/game.js?v=0.4.0"></script>
+<script type="module" src="js/game.js?v=0.5.0"></script>
 </body>
 </html>
 

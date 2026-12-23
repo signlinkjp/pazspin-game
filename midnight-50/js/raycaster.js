@@ -15,7 +15,7 @@ import { MATS, MAT_META } from './furn3d.js';
 // phone (was 0.66 / 66.8°, which felt like binoculars in narrow rooms).
 export const BASE_PLANE = 0.92;         // portrait normal view (~85.2°)
 export const LANDSCAPE_PLANE = 0.86;    // PC / landscape view (~81.4°)
-export const SCOPE_PLANE = 0.58;        // scope view (~60.2°, was 0.30 / 33.4°)
+export const SCOPE_PLANE = 0.75;        // scope view (~60.2°, was 0.30 / 33.4°)
 export const SCOPE_ZOOM = BASE_PLANE / SCOPE_PLANE;
 export const PORTRAIT_ZOOM = 0.86;      // vertical relief factor in portrait (more of the room fits)
 
@@ -56,15 +56,15 @@ const FLOOR_GLOSS = { floorBath: 0.62, floorHall: 0.55, floorWood: 0.36, floorSt
 
 /* ------------------ SPECTRAL SCOPE DUOTONE LUT (cyan x amber) ----------- */
 const GRADE_STOPS = [
-  [0.00, 4, 11, 18],
-  [0.12, 7, 38, 54],
-  [0.28, 14, 96, 122],
-  [0.44, 30, 152, 176],
-  [0.58, 84, 206, 220],
-  [0.70, 166, 228, 224],
-  [0.80, 238, 214, 156],
-  [0.90, 255, 200, 104],
-  [1.00, 255, 232, 188],
+  [0.00, 8, 13, 22],
+  [0.12, 22, 43, 57],
+  [0.28, 42, 79, 98],
+  [0.44, 65, 118, 137],
+  [0.58, 96, 155, 171],
+  [0.70, 136, 183, 194],
+  [0.80, 179, 203, 205],
+  [0.90, 214, 218, 211],
+  [1.00, 235, 230, 221],
 ];
 const GRADE_LUT = new Uint8Array(64 * 3);
 (function buildGradeLut() {
@@ -216,7 +216,7 @@ export class Renderer {
 
     // lighting constants
     const ambK = scope ? 1.42 : 1.0;
-    const flashPow = scope ? 2.35 : 2.05;
+    const flashPow = scope ? 1.65 : 1.85;
     const FR = 1.0, FG = 0.95, FB = 0.86;         // warm flashlight
     const attA = scope ? 0.045 : 0.16;
     const attB = scope ? 0.03 : 0.105;
@@ -488,10 +488,10 @@ export class Renderer {
         let unitEff = unit;
         // The circular scope, not the tall phone screen, determines the
         // maximum body size: this keeps the head and silhouette in the lens.
-        const spectral = scope && !!s.spectral;
+        const spectral = !!s.spectral;
         const lensMin = Math.min(rw, rh);
         const aspect = sw / sh;
-        const capH = spectral ? Math.min(lensMin * 0.64 / Math.max(1, aspect), rh * MAX_SPRITE_SCALE) : rh * MAX_SPRITE_SCALE;
+        const capH = spectral ? Math.min(lensMin * 0.77 / Math.max(1, aspect), rh * MAX_SPRITE_SCALE) : rh * MAX_SPRITE_SCALE;
         if (fullH > capH) unitEff = unit * capH / fullH;
         const hPx = unitEff * s.height;
         if (hPx < 0.5) continue;
@@ -505,8 +505,8 @@ export class Renderer {
         // At close range use the lens-safe vertical band. Horizontal position
         // and actual wall/furniture clipping remain world-space.
         const lensCenter = rh * 0.46;
-        const lensHalf = lensMin * 0.35;
-        const top = spectral ? clamp(worldTop, lensCenter-lensHalf, lensCenter+lensHalf-effH) : worldTop;
+        const lensHalf = lensMin * 0.42;
+        const top = spectral ? (rawDepth<1.35 ? lensCenter-effH/2 : clamp(worldTop, lensCenter-lensHalf, lensCenter+lensHalf-effH)) : worldTop;
         const x0 = Math.max(0, Math.floor(left));
         const x1 = Math.min(rw - 1, Math.ceil(left + wPx) - 1);
         const y0 = Math.max(0, Math.floor(top));

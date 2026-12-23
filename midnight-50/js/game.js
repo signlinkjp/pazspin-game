@@ -12,10 +12,10 @@ import { SPOTS, TOTAL_SPOTS, TOTAL_HIDE_SPOTS } from './spots.js';
 import { FURNITURE, furnName, initFurnitureSprites, resetFurnitureState } from './furniture.js';
 import { createTextures } from './textures.js';
 import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS } from './ghosts.js?v=0.4.0';
-import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.4.0';
+import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.5.0';
 import { ViewModel } from './viewmodel.js';
 import { AudioEngine } from './audio.js';
-import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.4.0';
+import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.5.0';
 import {
   CLOCK_SPEEDS, DIFFICULTIES, LANGUAGES, DEFAULT_DIFFICULTY, DEFAULT_CLOCK, DEFAULT_LANG,
   CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, ABSORB_RANGE,
@@ -32,6 +32,8 @@ const LOCK_GRACE_SEC = 0.55;   // seconds a lock survives a camera wobble outsid
 
 /* ----------------------------- SETTINGS ------------------------------- */
 const SETTINGS_KEY = 'midnight50.settings.v1';
+const INTRO_KEY = 'midnight50.firstCapture.v1';
+const REVEAL_RANGE = 1.25; // metres to the spot or furniture edge
 const settings = {
   lang: DEFAULT_LANG,
   sound: true,
@@ -118,6 +120,10 @@ const G = {
   furnFirst: false,
   gauge: 0,
   lockedGhost: null,
+  autoCaptureIdx: null,
+  starterIdx: null,
+  huntRoute: [],
+  routeAge: 0,
   suctionHeld: false,
   suctionBtn: false,
   suctionKey: false,
@@ -188,7 +194,8 @@ function cacheDom() {
     'scopeOverlay', 'sensorArrow', 'sensorDist', 'emfCanvas', 'emfBars', 'emfLevel', 'scopeNeedle',
     'scopeTargetLabel', 'scopeTarget', 'scopeDist', 'lockReticle', 'lockName', 'lockRing', 'lockPct', 'scopePrompt',
     'controls', 'joystick', 'joyKnob', 'btnHint', 'hintBadge', 'btnScope', 'scopeBtnLabel',
-    'btnInteract', 'interactIcon', 'interactLabel', 'btnSuction', 'suctionFill', 'pcHint',
+    'btnInteract', 'interactIcon', 'interactLabel', 'btnSuction', 'suctionFill', 'suctionLabel', 'pcHint',
+    'huntPanel', 'huntTitle', 'huntDetail', 'huntRange', 'huntArrow', 'huntProgress', 'huntProgressFill',
     'btnCodex', 'numCodex', 'numCodexTotal', 'lockHint',
     'cutin', 'cutinSealed', 'cutinPortrait', 'cutinName', 'cutinRarity', 'cutinFamily', 'cutinPlace', 'cutinCount', 'cutinSkip',
     'codexModal', 'codexTitle', 'codexCount', 'btnCodexClose', 'codexDetailCanvas', 'codexDetailName',
@@ -426,6 +433,9 @@ function startGame() {
   G.furnFirst = false;
   G.gauge = 0;
   G.lockedGhost = null;
+  G.autoCaptureIdx = null;
+  G.starterIdx = null;
+  G.huntRoute = []; G.routeAge = 0; G.nextRevealCheck=0;
   G.suctionHeld = false;
   G.suctionBtn = false;
   G.suctionKey = false;
@@ -475,6 +485,7 @@ function startGame() {
   G.seed = fixedSeed !== null ? fixedSeed : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
   G.ghosts = generateGhosts(G.seed, SPOTS, TOTAL_GHOSTS, G.diff);
   assignFurnitureGhosts(G.ghosts);
+  prepareFirstGhost();
 
   dom.scopeOverlay.classList.add('hidden');
   dom.hiddenOverlay.classList.remove('show');
@@ -500,6 +511,7 @@ function startGame() {
   updateClock(true);
   updateButtonAndPrompt();
   showScreen('playing');
+  if (G.starterIdx !== null) setScope(true);
   updatePointerMode();
   audio.playBgm('bgm-house', 0.42);
 
@@ -510,6 +522,8 @@ function startGame() {
   showAreaBanner(area);
 
   onResize();
+  G.guide = computeGuide();
+  syncHuntUI();
 }
 
 /* --------------------------- INTERACTIONS ----------------------------- */
@@ -605,17 +619,159 @@ function canAbsorb(g) {
   return G.scope && !G.hidden && G.screen === 'playing' && inAbsorbRange(g);
 }
 
+function findReadyGhost() {
+  if (G.hidden || G.screen !== 'playing' || G.paused || G.cutin) return null;
+  if (inAbsorbRange(G.lockedGhost)) return G.lockedGhost;
+  let best = null, dist = Infinity;
+  for (const g of G.ghosts) {
+    if (!inAbsorbRange(g)) continue;
+    const d = Math.hypot(g.x-G.x,g.y-G.y);
+    if (d < dist) { best=g; dist=d; }
+  }
+  return best;
+}
+
+// Find a nearby hiding place, not just a tiny spot under the crosshair.
+// The furniture distance is measured to its edge and never through a wall.
+function nearbyHiddenGhost() {
+  if (G.hidden || G.cutin || G.screen !== 'playing') return null;
+  let best = null, bestD = Infinity;
+  for (const g of G.ghosts) {
+    if (g.state !== 'hidden' || g.floor !== G.floor) continue;
+    const a = ghostAnchor(g);
+    const d = Math.max(0, Math.hypot(a.x-G.x,a.y-G.y) - (a.furn?.r || 0));
+    if (d > REVEAL_RANGE || d >= bestD || !hasLineOfSight(G.floor,G.x,G.y,a.x,a.y)) continue;
+    best = g; bestD = d;
+  }
+  return best;
+}
+
+// Pick an unobstructed actual world position within the one-metre capture range.
+function closeRevealPosition(floor, anchorX, anchorY) {
+  const heading = Math.atan2(anchorY-G.y,anchorX-G.x);
+  const anchorVisible=hasLineOfSight(floor,G.x,G.y,anchorX,anchorY);
+  if(!anchorVisible)return null;
+  for (const strict of [true,false]) for (const r of [0.86,0.76,0.66,0.94,0.56]) {
+    for (let i=0;i<32;i++) {
+      const a=heading +(i%2 ? 1 : -1)*Math.ceil(i/2)*TAU/32;
+      const x=G.x+Math.cos(a)*r,y=G.y+Math.sin(a)*r;
+      if (!canStand(floor,x,y,PLAYER_RADIUS)) continue;
+      if (!hasLineOfSight(floor,G.x,G.y,x,y) || (strict&&!hasLineOfSight(floor,x,y,anchorX,anchorY))) continue;
+      if (G.ghosts.some(g=>g.state==='emerged'&&g.floor===floor&&Math.hypot(g.x-x,g.y-y)<0.45)) continue;
+      return {x,y};
+    }
+  }
+  return null;
+}
+
+function prepareFirstGhost() {
+  let done=false;
+  try { done=localStorage.getItem(INTRO_KEY)==='1'; } catch(e) {}
+  if (done || !G.ghosts.length) return;
+  const g = G.ghosts.find(g=>g.floor===1 && g.area==='f1_hall') || G.ghosts[0];
+  const pos = closeRevealPosition(1,G.x+Math.cos(G.angle),G.y+Math.sin(G.angle));
+  if (!pos) return;
+  // Move one already-generated individual, not an extra or pre-captured ghost.
+  if (g.furnIdx !== null && FURNITURE[g.furnIdx]?.ghostId===g.idx) FURNITURE[g.furnIdx].ghostId=null;
+  const old = SPOTS[g.spotIdx];
+  if (old?.ghostId===g.idx) old.ghostId=null;
+  const hall = SPOTS.filter(s=>s.floor===1&&s.area==='f1_hall'&&s.ghostId===null)
+    .sort((a,b)=>Math.hypot(a.x-G.x,a.y-G.y)-Math.hypot(b.x-G.x,b.y-G.y))[0];
+  if (hall) { g.spotIdx=hall.idx; hall.ghostId=g.idx; }
+  g.furnIdx=null; g.floor=1; g.area='f1_hall'; g.starter=true;
+  g.homeX=g.x=pos.x; g.homeY=g.y=pos.y; g.state='emerged'; g.discovered=true;
+  g.revealedAt=performance.now()-1500; g.revealAge=0; g.stunTimer=0;
+  G.starterIdx=g.idx; G.angle=Math.atan2(g.y-G.y,g.x-G.x);
+}
+
+function autoRevealNearby() {
+  if (G.hidden || G.cutin || G.ghosts.some(g=>g.state==='emerged'&&g.floor===G.floor&&
+      Math.hypot(g.x-G.x,g.y-G.y)<=1.6&&hasLineOfSight(G.floor,G.x,G.y,g.x,g.y))) return null;
+  const g=nearbyHiddenGhost();
+  if (!g) return null;
+  const a=ghostAnchor(g);
+  if (!closeRevealPosition(G.floor,a.x,a.y)) return null;
+  if (a.spot && !a.spot.investigated) { a.spot.investigated=true; G.investigated++; }
+  if (a.furn) a.furn.investigated=true;
+  revealGhost(g);
+  updateHud();
+  showSignal('👻','violet');
+  audio.play('creak',{vol:0.45,rate:1.18});
+  try { if (navigator.vibrate) navigator.vibrate(18); } catch(e) {}
+  return g;
+}
+
+function requestCapture() {
+  if (G.screen !== 'playing' || G.paused || G.cutin) return;
+  if (G.autoCaptureIdx !== null && G.suctionLatch) {
+    G.autoCaptureIdx=null; G.suctionLatch=false; G.suctionHeld=false; G.gauge=0;
+    audio.stopSuction(); return;
+  }
+  if (G.hidden) { exitHide(); return; }
+  if (!findReadyGhost()) autoRevealNearby();
+  const g=findReadyGhost();
+  if (!g) { G.suctionWarn=1.2; if (!G.scope) setScope(true); audio.beep(0.65,0.3); return; }
+  if (!G.scope) setScope(true);
+  if (G.lockedGhost!==g) { G.lockedGhost=g; G.gauge=0; G.lockGrace=LOCK_GRACE_SEC; }
+  G.autoCaptureIdx=g.idx; G.suctionLatch=true; G.suctionHeld=true;
+  audio.lockOn();
+}
+
 function updateSuctionButton() {
-  const ready = canAbsorb(G.lockedGhost);
-  dom.btnSuction.classList.toggle('disabled', !ready);
-  dom.btnSuction.classList.toggle('in-range', ready);
-  dom.btnSuction.setAttribute('aria-disabled', String(!ready));
+  const ready=!!findReadyGhost();
+  const active=G.suctionHeld && G.autoCaptureIdx!==null;
+  dom.btnSuction.classList.toggle('disabled', !ready && !active);
+  dom.btnSuction.classList.toggle('in-range', ready && !active);
+  dom.btnSuction.setAttribute('aria-pressed',String(active));
+  const label=t(settings.lang,active?'hunt.cancel':ready?'hunt.buttonCapture':'btn.suction');
+  if (dom.suctionLabel.textContent!==label) dom.suctionLabel.textContent=label;
+}
+
+function syncHuntUI() {
+  const ready=findReadyGhost();
+  const g=ready || G.ghosts[G.guide?.ghostIdx] || null;
+  const guide=G.guide;
+  let state='search',title=t(settings.lang,'hunt.find'),detail=t(settings.lang,'hunt.searchHelp'),range='—';
+  let arrow=guide?.rot || 0;
+  if (G.hidden) { state='hidden'; title=t(settings.lang,'btn.exit'); detail=t(settings.lang,'hunt.exitHelp'); }
+  else if (ready) {
+    const first=ready.starter && G.captured===0;
+    const d=Math.hypot(ready.x-G.x,ready.y-G.y);
+    range=d.toFixed(2)+'m';
+    state=G.suctionHeld?'capturing':'ready';
+    title=G.suctionHeld?t(settings.lang,'lock.absorbing'):(first?t(settings.lang,'hunt.first'):t(settings.lang,'hunt.ready'));
+    detail=G.suctionHeld?t(settings.lang,'hunt.progress',{p:Math.round(G.gauge*100)}):t(settings.lang,'hunt.tap');
+    arrow=angleDiff(G.angle,Math.atan2(ready.y-G.y,ready.x-G.x));
+  } else if (g && g.state!=='captured' && g.floor===G.floor) {
+    const a=ghostAnchor(g);
+    const d=guide?.dist ?? Math.hypot(g.x-G.x,g.y-G.y);
+    range=d.toFixed(1)+'m';
+    if (g.state==='hidden') {
+      state='signal'; title=t(settings.lang,'hunt.signal');
+      detail=t(settings.lang,'hunt.hiddenHelp',{place:a.furn?furnName(settings.lang,a.furn):spotName(settings.lang,a.spot)});
+    } else {
+      state='approach'; title=t(settings.lang,'hunt.approach'); detail=t(settings.lang,'hunt.move');
+    }
+    if (guide?.blocked) detail=t(settings.lang,'hunt.wall');
+  } else if (G.ghosts.some(g=>g.floor!==G.floor && (g.state==='hidden'||g.state==='emerged'))) {
+    state='search'; title=t(settings.lang,'hunt.stairs'); detail=t(settings.lang,'hunt.stairsHelp');
+    range=(G.floor===1?'2F':'1F');
+    arrow=angleDiff(G.angle,Math.atan2(STAIR_ARRIVAL.y-G.y,STAIR_ARRIVAL.x-G.x));
+  }
+  const panel=dom.huntPanel;
+  panel.dataset.state=state;
+  if(dom.huntTitle.textContent!==title) dom.huntTitle.textContent=title;
+  if(dom.huntDetail.textContent!==detail) dom.huntDetail.textContent=detail;
+  if(dom.huntRange.textContent!==range) dom.huntRange.textContent=range;
+  dom.huntArrow.style.setProperty('--rot',(arrow*180/Math.PI).toFixed(0)+'deg');
+  dom.huntProgress.hidden=state!=='capturing';
+  dom.huntProgressFill.style.width=Math.round(G.gauge*100)+'%';
 }
 
 function rangePrompt(g) {
   if (!g) return t(settings.lang, 'lock.first');
   if (G.hidden) return t(settings.lang, 'scope.hold');
-  if (canAbsorb(g)) return t(settings.lang, 'lock.hold');
+  if (canAbsorb(g)) return t(settings.lang, 'hunt.tap');
   const d = Math.hypot(g.x - G.x, g.y - G.y);
   return t(settings.lang, 'lock.approach', { d: Math.max(0.01, Math.ceil((d - ABSORB_RANGE) * 100) / 100).toFixed(2) });
 }
@@ -627,7 +783,9 @@ function revealGhost(g) {
   g.revealedAt = performance.now();
   g.revealAge = 0;
   const anchor = { x: g.homeX, y: g.homeY };
-  if (!canStand(g.floor, anchor.x, anchor.y, PLAYER_RADIUS)) {
+  const close=closeRevealPosition(g.floor,anchor.x,anchor.y);
+  if(close){ g.homeX=close.x; g.homeY=close.y; }
+  else if (!canStand(g.floor, anchor.x, anchor.y, PLAYER_RADIUS)) {
     const heading = Math.atan2(G.y - anchor.y, G.x - anchor.x);
     let clear = null;
     for (const radius of [0.35, 0.55, 0.75, 1.0, 1.3, 1.65, 2.0, 2.5, 3.0]) {
@@ -646,6 +804,7 @@ function revealGhost(g) {
   g.y = g.homeY;
   g.stunTimer = 0;
   g.cooldown = 0;
+  g.revealGrace=3;
 }
 
 function interactFurniture(f) {
@@ -708,7 +867,7 @@ function enterHide(target, kind = 'spot') {
   G.hideKind = kind;
   if (kind === 'furn') { G.hideFurn = target; G.hideSpot = null; }
   else { G.hideSpot = target; G.hideFurn = null; }
-  G.suctionHeld = false; G.suctionBtn = false; G.suctionLatch = false; G.suctionRaw = false;
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   audio.stopSuction();
   if (kind !== 'furn' && G.scope) setScope(false);
   G.gauge = 0; G.lockedGhost = null; G.lockGrace = 0;
@@ -746,7 +905,7 @@ function changeFloor() {
   dom.hiddenOverlay.classList.remove('peephole');
   dom.chipHidden.hidden = true;
   G.gauge = 0; G.lockedGhost = null; G.lockGrace = 0;
-  G.suctionHeld = false; G.suctionBtn = false; G.suctionLatch = false; G.suctionRaw = false;
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   audio.stopSuction();
   audio.interact('door');
   audio.playBgm(G.floor === 2 ? 'bgm-attic' : 'bgm-house', 0.42);
@@ -761,7 +920,7 @@ function setScope(on) {
   G.gauge = 0;
   G.lockedGhost = null;
   G.lockGrace = 0;
-  G.suctionLatch = false; G.suctionRaw = false; G.suctionWarn = 0;
+  G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false; G.suctionWarn = 0;
   if (!on) { G.suctionHeld = false; G.suctionBtn = false; audio.stopSuction(); }
   if (on) {
     // the overlay fades in as the gun lifts to the centre (scopeT)
@@ -825,6 +984,7 @@ function useHint() {
 
 /* ---------------------- CAPTURE PLACE / CODEX DATA --------------------- */
 function ghostPlace(g) {
+  if (g.starter) return {floor:1,area:'f1_hall',placeJa:'ホール入口',placeEn:'Hall entrance',furnIdx:null,spotId:null};
   if (g.furnIdx !== null && g.furnIdx !== undefined && FURNITURE[g.furnIdx]) {
     const f = FURNITURE[g.furnIdx];
     return { floor: f.floor, area: f.area, placeJa: f.nameJa, placeEn: f.nameEn, furnIdx: f.idx, spotId: null };
@@ -854,12 +1014,14 @@ function captureGhost(g) {
   g.state = 'captured';
   g.captureCount = (g.captureCount || 0) + 1;
   G.captured++;
+  G.autoCaptureIdx=null;
+  try { localStorage.setItem(INTRO_KEY,'1'); } catch(e) {}
   const entry = makeCodexEntry(g);
   G.codex.push(entry);
   G.gauge = 0;
   G.lockedGhost = null;
   G.lockGrace = 0;
-  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.suctionRaw = false;
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   G.shotFlash = 1;
   audio.stopSuction();
   audio.capture();
@@ -971,7 +1133,7 @@ function openCodex() {
   if (G.cutin) return;
   if (G.screen === 'playing') {
     G.paused = true;
-    G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.suctionRaw = false;
+    G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
     audio.stopSuction();
     if (G.scope) setScope(false);
     codexReturn = 'playing';
@@ -1094,7 +1256,7 @@ function triggerTimeout() {
   dom.cutin.classList.add('hidden');
   dom.hiddenOverlay.classList.remove('show');
   dom.hiddenOverlay.classList.remove('peephole');
-  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.suctionRaw = false;
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   audio.stopSuction();
   audio.stopBgm(0.4);
   audio.release();
@@ -1120,7 +1282,7 @@ function clearGame() {
   dom.cutin.classList.add('hidden');
   dom.hiddenOverlay.classList.remove('show');
   dom.hiddenOverlay.classList.remove('peephole');
-  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.suctionRaw = false;
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   audio.stopSuction();
   audio.stopBgm(0.5);
   audio.clearSting();
@@ -1138,7 +1300,9 @@ function update(dt, now) {
   G.timeSec += dt;
 
   // ---- clock ----
-  G.elapsed += dt * (G.debugTimeScale || 1);
+  const starter=G.starterIdx!==null?G.ghosts[G.starterIdx]:null;
+  const intro=starter?.state==='emerged' && G.captured===0 && starter.floor===G.floor && Math.hypot(starter.x-G.x,starter.y-G.y)<2.0;
+  if (!intro) G.elapsed += dt * (G.debugTimeScale || 1);
   const h = currentGameHour();
   if (h >= 4 && G.captured < TOTAL_GHOSTS) {
     updateClock(true);
@@ -1240,6 +1404,8 @@ function update(dt, now) {
     }
   }
 
+  // Close EMF signals reveal themselves; avoid requiring pixel-perfect interaction.
+  if (!G.nextRevealCheck || now>=G.nextRevealCheck) { G.nextRevealCheck=now+160; autoRevealNearby(); }
   // ---- ghosts ----
   const diff = G.diff;
   for (const g of G.ghosts) {
@@ -1251,7 +1417,9 @@ function update(dt, now) {
 
     // Once the player actively absorbs a close ghost, it cannot flee/re-hide
     // out of the 1m radius before the capture gauge finishes.
-    if (G.debugFreezeGhosts || (G.suctionHeld && G.lockedGhost === g && canAbsorb(g))) continue;
+    g.revealGrace=Math.max(0,(g.revealGrace||0)-dt);
+    if (G.debugFreezeGhosts || (g.starter && G.captured===0) || g.revealGrace>0 ||
+        (!G.hidden && inAbsorbRange(g))) continue;
 
     g.driftAngle += dt * g.driftSpeed * g.speedMul * (0.55 + diff.ghostSpeed * 0.5);
     const orbX = g.homeX + Math.cos(g.driftAngle) * g.driftRadius;
@@ -1355,7 +1523,7 @@ function update(dt, now) {
       try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) { /* ignore */ }
     }
     G.lockedGhost = lock;
-    G.suctionLatch = false;
+    G.suctionLatch = false; G.autoCaptureIdx=null;
   }
   if (G.scope && G.lockedGhost && lockAim) {
     // aim assist: ease the view onto the locked ghost
@@ -1371,7 +1539,7 @@ function update(dt, now) {
     }
   }
 
-  // --- explicit suction: fresh press while locked; never auto-fills ---
+  // --- manual hold compatibility plus one-tap physical capture ---
   const rawPress = !!(G.suctionBtn || G.suctionKey) && G.scope && !G.hidden && G.screen === 'playing';
   if (rawPress && !G.suctionRaw) {
     // edge: player just pressed Absorb
@@ -1384,16 +1552,18 @@ function update(dt, now) {
       audio.beep(0.55, 0.3);
     }
   }
-  if (!rawPress) G.suctionLatch = false;
-  G.suctionRaw = rawPress;
-  if (!canAbsorb(G.lockedGhost)) G.suctionLatch = false;
-  const suctionActive = rawPress && G.suctionLatch && canAbsorb(G.lockedGhost);
+  const auto=G.autoCaptureIdx!==null && G.autoCaptureIdx===G.lockedGhost?.idx && G.suctionLatch;
+  if (!rawPress && !auto) G.suctionLatch=false;
+  G.suctionRaw=rawPress;
+  if (!canAbsorb(G.lockedGhost)) G.suctionLatch=false;
+  if (!G.suctionLatch) G.autoCaptureIdx=null;
+  const suctionActive=(rawPress||auto) && G.suctionLatch && canAbsorb(G.lockedGhost);
   G.suctionHeld = suctionActive;
   if (suctionActive && G.lockedGhost) {
     const g = G.lockedGhost;
     const dist = Math.hypot(g.x - G.x, g.y - G.y);
     const proximity = clamp(1.22 - dist * 0.07, 0.55, 1.25);
-    G.gauge += dt * diff.gaugeFill * proximity / g.resist;
+    G.gauge += dt * (g.starter&&G.captured===0 ? 1.65 : diff.gaugeFill) * proximity / (g.starter&&G.captured===0 ? 1 : g.resist);
     audio.startSuction(1);
     audio.setSuction(G.gauge, 1);
     if (G.gauge >= 1) captureGhost(g);
@@ -1404,6 +1574,7 @@ function update(dt, now) {
 
   // ---- v0.3: target direction guide + EMF reaction markers ----
   G.guide = computeGuide();
+  updateHuntRoute(dt);
   G.emfMarkers = computeEmfMarkers();
 
   // ---- viewmodel / scope transitions ----
@@ -1503,7 +1674,7 @@ function computeGuide() {
     const rot = angleDiff(G.angle, Math.atan2(g.y - G.y, g.x - G.x));
     return { ghostIdx: g.idx, dist: d, rot, state: G.suctionHeld ? 'sucking' : 'locked', x: g.x, y: g.y };
   }
-  let best = null, bd = 17;
+  let best = null, bd = Infinity;
   for (const x of G.ghosts) {
     if (x.state === 'captured' || x.state === 'released' || x.floor !== G.floor) continue;
     const a = ghostAnchor(x);
@@ -1514,6 +1685,71 @@ function computeGuide() {
   if (!best) return null;
   const want = Math.atan2(best.py - G.y, best.px - G.x);
   return { ghostIdx: best.g.idx, dist: best.d, rot: angleDiff(G.angle, want), state: 'search', x: best.px, y: best.py };
+}
+
+// Half-tile navigation using actual collision geometry; cache each floor's
+// standable cells. The guide points to a reachable doorway, not through a wall.
+const NAV_STEP=0.5, NAV_W=MAP_W*2, NAV_H=MAP_H*2;
+const navCells={1:new Int8Array(NAV_W*NAV_H),2:new Int8Array(NAV_W*NAV_H)};
+function navStand(floor,ix,iy){
+  if(ix<1||iy<1||ix>=NAV_W||iy>=NAV_H)return false;
+  const i=iy*NAV_W+ix, c=navCells[floor];
+  if(!c[i]) c[i]=canStand(floor,ix*NAV_STEP,iy*NAV_STEP,PLAYER_RADIUS)?1:-1;
+  return c[i]===1;
+}
+function routeToGhost(g,px,py){
+  const floor=G.floor, anchor=ghostAnchor(g);
+  const reach=g.state==='emerged'?ABSORB_RANGE:REVEAL_RANGE+(anchor.furn?.r||0);
+  let start=-1, best=Infinity;
+  for(let y=Math.round(G.y*2)-2;y<=Math.round(G.y*2)+2;y++) for(let x=Math.round(G.x*2)-2;x<=Math.round(G.x*2)+2;x++){
+    if(!navStand(floor,x,y))continue;
+    const xx=x/2,yy=y/2,d=Math.hypot(xx-G.x,yy-G.y);
+    if(d<best&&hasLineOfSight(floor,G.x,G.y,xx,yy)){start=y*NAV_W+x;best=d;}
+  }
+  if(start<0)return [];
+  const parents=new Int32Array(NAV_W*NAV_H);parents.fill(-2);parents[start]=-1;
+  const queue=[start];
+  let end=-1;
+  for(let j=0;j<queue.length;j++){
+    const id=queue[j],x=id%NAV_W,y=(id/NAV_W)|0,wx=x/2,wy=y/2;
+    if(Math.hypot(px-wx,py-wy)<=reach-0.05 && hasLineOfSight(floor,wx,wy,px,py)){end=id;break;}
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const nx=x+dx,ny=y+dy,ni=ny*NAV_W+nx;
+      if(!navStand(floor,nx,ny)||parents[ni]!==-2)continue;
+      if(!canStand(floor,(x+nx)/4,(y+ny)/4,PLAYER_RADIUS))continue;
+      parents[ni]=id;queue.push(ni);
+    }
+  }
+  if(end<0)return [];
+  const path=[];
+  for(let id=end;id!==-1;id=parents[id])path.push({x:(id%NAV_W)/2,y:((id/NAV_W)|0)/2});
+  return path.reverse();
+}
+function updateHuntRoute(dt) {
+  if(!G.guide){G.huntRoute=[];G.routeAge=0;return;}
+  const guide=G.guide,g=G.ghosts[guide.ghostIdx];
+  if(!g||findReadyGhost()){G.huntRoute=[];return;}
+  const d=Math.hypot(guide.x-G.x,guide.y-G.y);
+  let los=hasLineOfSight(G.floor,G.x,G.y,guide.x,guide.y);
+  const a=ghostAnchor(g), reach=g.state==='emerged'?ABSORB_RANGE:REVEAL_RANGE+(a.furn?.r||0);
+  if(los && d>reach && d>0.001){
+    for(let step=0.3;step<d-reach;step+=0.3){
+      if(!canStand(G.floor,G.x+(guide.x-G.x)*step/d,G.y+(guide.y-G.y)*step/d,PLAYER_RADIUS)){los=false;break;}
+    }
+  }
+  guide.blocked=!los;
+  // For a clear line of sight, the visible beacon is the most natural cue.
+  if(los){G.huntRoute=[];G.routeAge=0;return;}
+  G.routeAge-=dt;
+  if(G.routeAge<=0||G.routeGhost!==g.idx||G.routeFloor!==G.floor){
+    G.huntRoute=routeToGhost(g,guide.x,guide.y);
+    G.routeAge=0.65;G.routeGhost=g.idx;G.routeFloor=G.floor;
+  }
+  while(G.huntRoute.length&&Math.hypot(G.huntRoute[0].x-G.x,G.huntRoute[0].y-G.y)<0.42)G.huntRoute.shift();
+  if(G.huntRoute.length){
+    const next=G.huntRoute[0];
+    guide.rot=angleDiff(G.angle,Math.atan2(next.y-G.y,next.x-G.x));
+  }
 }
 
 /** High-reaction furniture / spots (hidden ghosts) for pulse markers + radar. */
@@ -1537,7 +1773,7 @@ function computeEmfMarkers() {
     });
   }
   list.sort((a, b) => (b.reaction - a.reaction) || (a.d - b.d));
-  return list.slice(0, 5);
+  return list.slice(0, 3);
 }
 
 /* ---- mini radar: cached floor-plan background (2 floors) ---- */
@@ -1644,6 +1880,13 @@ function drawMiniRadar(now) {
     c.beginPath(); c.arc(toX(G.hintTarget.x), toY(G.hintTarget.y), 3, 0, Math.PI * 2); c.fill();
     blips.push({ type: 'hint', x: +G.hintTarget.x.toFixed(2), y: +G.hintTarget.y.toFixed(2) });
   }
+  // Doorway route to a hidden target behind a wall.
+  if(G.huntRoute.length>0){
+    c.strokeStyle='rgba(111,255,213,.95)'; c.lineWidth=2.6; c.setLineDash([5,3]);
+    c.beginPath();c.moveTo(toX(G.x),toY(G.y));
+    for(const p of G.huntRoute)c.lineTo(toX(p.x),toY(p.y));
+    c.stroke();c.setLineDash([]);
+  }
   // player arrow + view cone
   c.save();
   c.translate(toX(G.x), toY(G.y));
@@ -1700,6 +1943,7 @@ function drawMarkers(now) {
   // EMF reaction markers (hidden ghost anchors): pulse ring + diamond + distance
   for (let i = 0; i < G.emfMarkers.length; i++) {
     const m = G.emfMarkers[i];
+    if (findReadyGhost()) continue;
     const pr = renderer.project(m.x, m.y, m.z);
     if (!pr.visible || !pr.onScreen) continue;
     // keep the marker in a comfortable on-screen band (never buried under the
@@ -1711,7 +1955,7 @@ function drawMarkers(now) {
     const pulse = 0.5 + 0.5 * Math.sin(tsec * (4.5 + 3 * m.reaction) + i * 1.9);
     const hot = m.reaction;
     const sc = Math.max(0.5, Math.min(1.25, 2.1 / Math.max(0.7, pr.dist)));
-    const R = (8 + 8 * hot + 2.5 * pulse) * sc * (G.scope ? 1.1 : 1);
+    const R = (6 + 3 * hot + 1.2 * pulse) * sc;
     const a = Math.min(1, (0.34 + 0.6 * hot) * (0.85 + 0.15 * pulse));
     const cx = sxM, cy = syM;
     ctx.save();
@@ -1728,7 +1972,7 @@ function drawMarkers(now) {
     const d = R * 0.46;
     ctx.fillStyle = `rgba(255, 240, 200, ${Math.min(1, a + 0.18).toFixed(3)})`;
     ctx.beginPath(); ctx.moveTo(cx, cy - d); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - d, cy); ctx.closePath(); ctx.fill();
-    const txt = `${m.d.toFixed(1)}m`;
+    const txt = `${t(settings.lang,'hunt.marker')} ${m.d.toFixed(1)}m`;
     ctx.font = '700 10px ui-monospace, Menlo, Consolas, monospace';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const tw = ctx.measureText(txt).width + 10;
@@ -1809,7 +2053,7 @@ function buildSprites(now, pose) {
         if (blinkPhase < 0.11) frame = 'blink';
       }
     }
-    const sp = inScope ? ensureScopeFrame(g, frame) : ensureGhostFrame(g, frame);
+    const sp = ensureScopeFrame(g, frame);
     let h = g.height * (0.3 + 0.7 * grow);
     let bright = inScope ? 1.04 + 0.10 * pulse : 0.94 * pulse;
     let alpha = inScope ? (0.95 + 0.05 * grow) * Math.min(1, grow * 2) : (0.9 + 0.08 * Math.sin(tsec * 3.3 + g.glowPhase)) * grow;
@@ -1884,13 +2128,13 @@ function buildSprites(now, pose) {
       jy = Math.sin(tsec * 53 + g.bobPhase * 2) * (0.02 + 0.012 * gk) + (G.suctionHeld ? 0.06 + 0.05 * gk : 0.02);
       bright *= 1.16 + 0.12 * Math.sin(tsec * 37);
       alpha = Math.min(1, alpha + 0.08);
-      const swap = (inScope ? ensureScopeFrame : ensureGhostFrame)(g, Math.sin(tsec * 29 + g.bobPhase) > 0.25 ? 'agony' : 'idle');
+      const swap = ensureScopeFrame(g, Math.sin(tsec * 29 + g.bobPhase) > 0.25 ? 'agony' : 'idle');
       const warpK = clamp(0.30 + 0.62 * G.gauge + (G.suctionHeld ? 0.26 : 0), 0, 1.1);
       out.push({
         sprite: swap,
         x: drawGX, y: drawGY,
         zBase: 0.02 + hover * 0.5 - (G.suctionHeld ? 0.10 * gk : 0),
-        height: h, alpha, brightness: bright, fogAmt: inScope ? 0.01 : 0.22, jx, jy, ghostIdx: g.idx, spectral: inScope,
+        height: h, alpha, brightness: bright, fogAmt: inScope ? 0.01 : 0.22, jx, jy, ghostIdx: g.idx, spectral: true,
         warp: (nozzle && inScope) ? { nx: nozzle.nx, ny: nozzle.ny, k: warpK * 0.35 } : null,
       });
       continue;
@@ -1904,7 +2148,7 @@ function buildSprites(now, pose) {
       alpha,
       brightness: bright,
       fogAmt: inScope ? 0.01 : 0.28,
-      jx, jy, ghostIdx: g.idx, spectral: inScope,
+      jx, jy, ghostIdx: g.idx, spectral: true,
     });
   }
 
@@ -1932,7 +2176,7 @@ function buildSprites(now, pose) {
         sprite: markerSprites.aura, x: f.x, y: f.y,
         zBase: topZ + 0.05 + 0.04 * Math.sin(tsec * 2.4 + f.idx),
         height: (0.26 + 0.10 * hot) * p,
-        alpha: 0.55 + 0.40 * hot, brightness: 1.2 + 0.3 * hot, fogAmt: 0.15,
+        alpha: 0.13 + 0.12 * hot, brightness: 0.85 + 0.1 * hot, fogAmt: 0.15,
       });
     }
   }
@@ -1962,7 +2206,7 @@ function buildSprites(now, pose) {
       if (g && g.state === 'hidden' && ((inScope && d < G.diff.scopeDetect) || d < hotR)) {
         const hot = 1 - Math.min(1, d / hotR);
         const p = 1 + 0.32 * Math.sin(tsec * 5 + s.idx);
-        marks.push({ d, s: { sprite: markerSprites.aura, x: s.x, y: s.y, zBase: Math.max(0.12, s.z), height: (inScope ? 0.34 : 0.30) * p, alpha: 0.7 + 0.28 * hot, brightness: 1.15 + 0.25 * hot, fogAmt: 0.2 } });
+        marks.push({ d, s: { sprite: markerSprites.aura, x: s.x, y: s.y, zBase: Math.max(0.12, s.z), height: 0.18 * p, alpha: 0.13 + 0.12 * hot, brightness: 0.95, fogAmt: 0.2 } });
         continue;
       }
     }
@@ -2047,11 +2291,11 @@ function syncDynamicDom(now) {
   const tsec = G.timeSec;
 
   // heartbeat vignette
-  const fearOp = clamp(G.fear * (0.28 + 0.72 * G.beatPulse) + (G.stunned > 0 ? 0.4 : 0), 0, 0.95);
+  const fearOp = clamp(G.fear * (0.12 + 0.28 * G.beatPulse) + (G.stunned > 0 ? 0.28 : 0), 0, 0.52);
   dom.fxHeart.style.opacity = fearOp.toFixed(3);
 
   // suction glow
-  const suOp = (G.scope && G.suctionHeld) ? (0.28 + 0.55 * G.gauge).toFixed(3) : '0';
+  const suOp = (G.scope && G.suctionHeld) ? (0.08 + 0.18 * G.gauge).toFixed(3) : '0';
   dom.fxSuction.style.opacity = suOp;
 
   // suction button ring
@@ -2070,16 +2314,17 @@ function syncDynamicDom(now) {
   }
 
   // v0.3: always-on mini radar + through-wall EMF markers
-  drawMiniRadar(now);
+  if ((domTick & 3) === 0) drawMiniRadar(now);
   if ((domTick & 1) === 0) drawMarkers(now);
+  syncHuntUI();
 
   // v0.3: target direction guide (scope only)
-  if (G.scope && G.guide) {
+  if (G.scope && G.guide && !findReadyGhost()) {
     if (dom.targetGuide.classList.contains('hidden')) dom.targetGuide.classList.remove('hidden');
     dom.targetGuide.classList.toggle('locked', G.guide.state === 'locked');
     dom.targetGuide.classList.toggle('sucking', G.guide.state === 'sucking');
     dom.tgArrow.style.setProperty('--rot', `${(G.guide.rot * 180 / Math.PI).toFixed(1)}deg`);
-    const gTxt = t(settings.lang, 'lock.remain', { d: G.guide.dist.toFixed(1) });
+    const gTxt = (G.guide.blocked ? '↱ ' : '') + G.guide.dist.toFixed(1)+'m';
     if (dom.tgDist.textContent !== gTxt) dom.tgDist.textContent = gTxt;
   } else if (!dom.targetGuide.classList.contains('hidden')) {
     dom.targetGuide.classList.add('hidden');
@@ -2342,7 +2587,7 @@ function openSettings() {
   if (G.screen === 'playing') {
     G.paused = true;
     audio.stopSuction();
-    G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.suctionRaw = false;
+    G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   }
   showScreen('settings');
   refreshSetupUi();
@@ -2371,7 +2616,7 @@ function backToTitle() {
   dom.codexModal.classList.add('hidden');
   dom.hiddenOverlay.classList.remove('show');
   dom.hiddenOverlay.classList.remove('peephole');
-  G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.suctionRaw = false;
+  G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   audio.stopSuction();
   audio.stopBgm(0.5);
   resetHintUi();
@@ -2460,21 +2705,8 @@ function bindUi() {
   dom.btnInteract.addEventListener('click', (e) => { e.preventDefault(); doInteract(); });
   dom.btnHint.addEventListener('click', (e) => { e.preventDefault(); useHint(); });
 
-  // Suction: hold
-  const pressSuction = (e) => {
-    if (G.screen !== 'playing' || G.paused) return;
-    try { dom.btnSuction.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    G.suctionBtn = true;
-    e.preventDefault();
-  };
-  const releaseSuction = (e) => {
-    if (e && e.pointerId !== undefined && G._suctionPointer !== undefined && G._suctionPointer !== null && e.pointerId !== G._suctionPointer) return;
-    G.suctionBtn = false;
-  };
-  dom.btnSuction.addEventListener('pointerdown', (e) => { G._suctionPointer = e.pointerId; pressSuction(e); });
-  dom.btnSuction.addEventListener('pointerup', (e) => { G._suctionPointer = null; releaseSuction(e); });
-  dom.btnSuction.addEventListener('pointercancel', (e) => { G._suctionPointer = null; G.suctionBtn = false; });
-  dom.btnSuction.addEventListener('lostpointercapture', () => { G._suctionPointer = null; G.suctionBtn = false; });
+  // A tap starts real timed absorption; tapping again cancels.
+  dom.btnSuction.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); requestCapture(); });
   dom.btnSuction.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // Joystick
@@ -2514,7 +2746,7 @@ function bindUi() {
   let lookId = null, lastX = 0, lastY = 0;
   const LOOK_EXCLUDE = 'button, select, input, #joystick, .action-cluster, .screen, #hud, #cutin, #codexModal, .radar-box';
   dom.app.addEventListener('pointerdown', (e) => {
-    if (G.screen !== 'playing' || G.paused || G.cutin) return;
+    if (G.screen !== 'playing' || G.paused || G.cutin || lookId !== null) return;
     if (!dom.codexModal.classList.contains('hidden')) return;
     if (e.target && e.target.closest && e.target.closest(LOOK_EXCLUDE)) return;
     lookId = e.pointerId; lastX = e.clientX; lastY = e.clientY;
@@ -2528,7 +2760,7 @@ function bindUi() {
     lastX = e.clientX; lastY = e.clientY;
     if (!dx) return;
     // sens 5: a 390px full-width swipe ≈ 105° (scope 0.82× ≈ 86°)
-    const sensK = 0.0047 * (settings.sens / 5) * (G.scope ? 0.82 : 1);
+    const sensK = 0.0062 * (settings.sens / 5) * (G.scope ? 0.90 : 1);
     G.angle += dx * sensK;
     G.swipeTurnRad += dx * sensK;
     G.lookDragPx += Math.abs(dx);
@@ -2565,7 +2797,7 @@ function bindUi() {
         case 'KeyQ': if (!e.repeat) toggleScope(); break;
         case 'KeyE': if (!e.repeat) doInteract(); break;
         case 'KeyH': if (!e.repeat) useHint(); break;
-        case 'Space': G.suctionKey = true; break;
+        case 'Space': if (!e.repeat) requestCapture(); break;
         case 'Escape': if (!G.paused) openSettings(); break;
         default: break;
       }
@@ -2589,7 +2821,7 @@ function bindUi() {
   window.addEventListener('blur', () => {
     keys.fwd = keys.back = keys.left = keys.right = keys.turnL = keys.turnR = 0;
     keys.shift = false;
-    G.suctionKey = false; G.suctionBtn = false;
+    G.suctionKey = false; G.suctionBtn = false; G.autoCaptureIdx=null; G.suctionLatch=false; G.suctionHeld=false;
   });
 
   // First gesture → audio
@@ -2642,7 +2874,7 @@ function debugFaceSpot(idx) {
 
 function installDebugApi() {
   window.__midnight50 = {
-    version: '0.4.0',
+    version: '0.5.0',
     spots: SPOTS,
     furniture: FURNITURE,
     areas: AREAS,
@@ -2683,7 +2915,8 @@ function installDebugApi() {
         gauge: G.gauge,
         lockedGhost: G.lockedGhost ? G.lockedGhost.idx : null,
         suctionHeld: G.suctionHeld,
-        suctionReady: canAbsorb(G.lockedGhost),
+        suctionReady: !!findReadyGhost(),
+        autoCaptureIdx:G.autoCaptureIdx, starterIdx:G.starterIdx, huntState:dom.huntPanel.dataset.state,
         ghostProjection: G.lockedGhost && renderer ? renderer.ghostProjection(G.lockedGhost.idx) : null,
         suctionLatch: G.suctionLatch,
         suctionRaw: G.suctionRaw,
