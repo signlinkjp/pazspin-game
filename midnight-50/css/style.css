@@ -1217,3 +1217,6 @@ body.no-touch .scope-overlay .scope-right, .scope-overlay .scope-right { bottom:
   .scope-overlay .scope-left,.scope-overlay .scope-right{display:none;}
   .prompt{bottom:calc(var(--safe-b) + 10px);}
 }
+
+/* One authoritative hunt guide on every screen size; no contradictory legacy lock instructions. */
+.scope-overlay .scope-right { display:none; }
