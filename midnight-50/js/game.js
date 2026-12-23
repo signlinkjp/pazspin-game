@@ -11,11 +11,11 @@ import {
 import { SPOTS, TOTAL_SPOTS, TOTAL_HIDE_SPOTS } from './spots.js';
 import { FURNITURE, furnName, initFurnitureSprites, resetFurnitureState } from './furniture.js';
 import { createTextures } from './textures.js';
-import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS } from './ghosts.js?v=0.6.0';
+import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS } from './ghosts.js?v=0.6.1';
 import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.5.0';
 import { ViewModel } from './viewmodel.js';
 import { AudioEngine } from './audio.js';
-import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.6.0';
+import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.6.1';
 import {
   CLOCK_SPEEDS, DIFFICULTIES, LANGUAGES, DEFAULT_DIFFICULTY, DEFAULT_CLOCK, DEFAULT_LANG,
   CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, ABSORB_RANGE,
@@ -2876,7 +2876,7 @@ function debugFaceSpot(idx) {
 
 function installDebugApi() {
   window.__midnight50 = {
-    version: '0.6.0',
+    version: '0.6.1',
     spots: SPOTS,
     furniture: FURNITURE,
     areas: AREAS,

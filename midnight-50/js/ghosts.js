@@ -359,10 +359,10 @@ function skullPath(c, rx, ry) {
 function rimStroke(ink, pathFn, col, alpha = 0.48, lw = 0.9, blur = 2.4) {
   const c = ink.c;
   c.save();
-  c.strokeStyle = ra(col, alpha);
-  c.lineWidth = lw;
+  c.strokeStyle = ra(col, alpha*.83);
+  c.lineWidth = lw*.83;
   c.shadowColor = ra(col, 0.9);
-  c.shadowBlur = blur * ink.S;
+  c.shadowBlur = blur * ink.S * .42;
   pathFn();
   c.stroke();
   c.restore();
@@ -817,15 +817,16 @@ function drawWispy(ink, spec) {
     // heavy curtain: one side of the face swallowed by hair, one eye peeking
     const side = (g.idx % 2 === 0) ? 1 : -1;
     c.save();
-    c.globalAlpha = 0.94;
-    c.fillStyle = ra(pal.hair, 0.96);
-    c.beginPath();
-    c.moveTo(cx + side * hrx * 1.02 + (side < 0 ? -hrx * 1.4 : 0), headY - hry * 1.02);
-    c.lineTo(cx + side * hrx * 1.05, headY - hry * 1.05);
-    c.bezierCurveTo(cx + side * hrx * 0.25, headY - hry * 0.55, cx + side * hrx * 0.12, headY + hry * 0.25, cx + side * hrx * 0.6, headY + hry * 1.08);
-    c.bezierCurveTo(cx + side * hrx * 0.9, headY + hry * 1.5, cx + side * hrx * 1.3, headY + hry * 1.1, cx + side * hrx * 1.55, headY + hry * 1.28);
-    c.lineTo(cx + side * hrx * 1.55, headY - hry * 1.05);
-    c.closePath(); c.fill();
+    for(let k=0;k<13;k++){
+      const f=k/12,sx=cx+side*hrx*(.13+f*1.0),sy=headY-hry*(.98-.23*f);
+      const ex=cx+side*(hrx*(.72+f*.69)+Math.sin(k*1.3)*1.9),ey=headY+hry*(1.20+f*.92);
+      const w=2.6+Math.sin(f*Math.PI)*3.9;
+      const grad=c.createLinearGradient(sx-w,0,sx+w,0);
+      grad.addColorStop(0,ra(pal.hair,1));grad.addColorStop(.5,ra(mixc(pal.hair,pal.hairHi,.18),.99));grad.addColorStop(1,ra(pal.hair,1));
+      c.beginPath();c.moveTo(sx-w*.53,sy);c.bezierCurveTo(sx+side*2-w,sy+12,ex-w*.65,ey-18,ex,ey);
+      c.bezierCurveTo(ex+w*.65,ey-18,sx+side*2+w,sy+12,sx+w*.53,sy);c.closePath();c.fillStyle=grad;c.fill();
+      c.beginPath();c.moveTo(sx+.3,sy+2);c.bezierCurveTo(sx+side*2,sy+12,ex-.22,ey-14,ex,ey-2);c.strokeStyle=ra(pal.hairHi,.27);c.lineWidth=.35;c.stroke();
+    }
     c.restore();
     drawHair(ink, spec, { seed: g.seed ^ 0x2c3d, count: 22, cx, cy: headY - 2, rx: hrx * 0.96, ry: hry * 0.96, len: hry * 2.3, spread: 5, thick: 1.1 });
     // re-light the visible eye peeking through the strands
@@ -1056,10 +1057,11 @@ function drawBlob(ink, spec) {
     const len = VH * (0.45 + 0.3 * rng());
     const kx = bx + Math.cos(a0) * len * 0.6, ky = VH * 0.5 + Math.sin(a0) * len * 0.55;
     const hx = kx + dir * len * (0.25 + rng() * 0.25), hy = ky - len * (0.1 + rng() * 0.3);
-    c.strokeStyle = 'rgba(2,2,4,0.95)'; c.lineWidth = 3.2;
+    c.strokeStyle = 'rgba(2,2,4,0.95)'; c.lineWidth = 5.1;
     c.beginPath(); c.moveTo(bx, VH * 0.55); c.quadraticCurveTo(kx, ky, hx, hy); c.stroke();
-    c.strokeStyle = ra(shade(pal.skin, 0.55), 0.75); c.lineWidth = 1.1;
+    c.strokeStyle = ra(shade(pal.skin, 0.43), 0.93); c.lineWidth = 2.9;
     c.beginPath(); c.moveTo(bx, VH * 0.55); c.quadraticCurveTo(kx, ky, hx, hy); c.stroke();
+    c.strokeStyle=ra(shade(pal.skin,.95),.52);c.lineWidth=.65;c.beginPath();c.moveTo(bx-.2,VH*.55-.2);c.quadraticCurveTo(kx-.4,ky-.6,hx,hy);c.stroke();
     // clawed fingers at the tip
     for (let k = -1; k <= 1; k++) {
       const fa = Math.atan2(hy - ky, hx - kx) + k * 0.45;
@@ -1243,69 +1245,58 @@ function drawDoll(ink, spec) {
   }
 }
 
-function drawBeast(ink, spec) {
-  const c = ink.c, pal = spec.pal, g = spec.g;
-  const rng = spec.rng;
-  const VH = spec.VH;
-  const cx = 50 + (rng() - 0.5) * 4;
-  const skin = mixc(pal.skin, pal.robe, 0.2);
-
-  // hunched back / emaciated torso
-  const torso = () => {
-    c.beginPath();
-    c.moveTo(cx - 6, 22);
-    c.bezierCurveTo(cx - 20, 20, cx - 30, 32, cx - 28, 50);
-    c.bezierCurveTo(cx - 26, 66, cx - 18, 78, cx - 14, 96);
-    c.bezierCurveTo(cx - 20, 104, cx - 16, 114, cx - 8, 118);
-    c.lineTo(cx + 6, 116); c.lineTo(cx + 17, 112);
-    c.bezierCurveTo(cx + 22, 100, cx + 15, 84, cx + 17, 68);
-    c.bezierCurveTo(cx + 28, 56, cx + 24, 34, cx + 12, 28);
-    c.bezierCurveTo(cx + 9, 23, cx + 6, 20, cx - 6, 22);
-    c.closePath();
-  };
-  torso();
-  const bg = c.createLinearGradient(cx - 28, 20, cx + 26, 118);
-  bg.addColorStop(0, ra(shade(skin, 0.8), 0.95));
-  bg.addColorStop(0.45, ra(shade(skin, 0.5), 0.94));
-  bg.addColorStop(1, ra(shade(skin, 0.22), 0.6));
-  c.fillStyle = bg; c.fill();
-  rimStroke(ink, torso, pal.rim, 0.45, 0.9, 2.4);
-  // ribs & spine
-  c.strokeStyle = 'rgba(0,0,0,0.5)'; c.lineWidth = 1.0;
-  for (let i = 0; i < 5; i++) {
-    const y = 40 + i * 7;
-    c.beginPath(); c.moveTo(cx - 16 + i * 1.6, y); c.quadraticCurveTo(cx - 2, y + 4, cx + 12 - i * 1.2, y - 1); c.stroke();
+function drawBeast(ink,spec){
+  const c=ink.c,pal=spec.pal,g=spec.g,r=spec.rng,VH=spec.VH;
+  const cx=50+(r()-.5)*5,skin=mixc(pal.skin,[44,53,57],.37),tilt=g.headTilt*.65+.10;
+  const col=(v,a=1)=>ra(shade(skin,v),a);
+  const joint=(x,y,rx,ry,angle)=>{c.save();c.translate(x,y);c.rotate(angle);
+    const gr=c.createRadialGradient(-rx*.32,-ry*.24,.1,0,0,Math.max(rx,ry));
+    gr.addColorStop(0,col(1.16));gr.addColorStop(.50,col(.70));gr.addColorStop(1,col(.23));
+    c.beginPath();c.ellipse(0,0,rx,ry,0,0,TAU);c.fillStyle=gr;c.fill();c.restore();};
+  // Elongated, articulated skeleton arms: higher shoulder on one side.
+  for(const side of [-1,1]){
+    const sy=37+(side===1?5:-3),sx=cx+side*16,ex=cx+side*(29+r()*3),ey=73+(side===1?6:-4),hx=cx+side*(22+r()*3),hy=105+(side===1?-4:2);
+    const arm=()=>{c.beginPath();c.moveTo(sx-side*4,sy-3);c.bezierCurveTo(sx+side*8,sy-3,ex+side*6,ey-12,ex+side*4,ey);
+      c.bezierCurveTo(ex+side*5,ey+10,hx+side*3,hy-8,hx+side*2,hy);
+      c.lineTo(hx-side*2,hy+1);c.bezierCurveTo(hx-side*3,hy-8,ex-side*4,ey+12,ex-side*3,ey);
+      c.bezierCurveTo(ex-side*3,ey-13,sx-side*5,sy+6,sx-side*4,sy-3);c.closePath();};
+    const gr=c.createLinearGradient(Math.min(sx,ex)-5,sy,Math.max(sx,ex)+6,ey);
+    gr.addColorStop(0,col(.20));gr.addColorStop(.36,col(.95));gr.addColorStop(.66,col(.64));gr.addColorStop(1,col(.24));
+    arm();c.fillStyle=gr;c.fill();rimStroke(ink,arm,pal.rim,.35,.55,.7);
+    joint(ex,ey,4.3,5.2,side*.5);
+    c.beginPath();c.moveTo(sx,sy+4);c.quadraticCurveTo(ex,ey-12,ex,ey);c.quadraticCurveTo(ex+side*2,ey+10,hx,hy-3);
+    c.strokeStyle=col(1.05,.60);c.lineWidth=.62;c.stroke();
+    drawHand(ink,hx,hy,side>0?Math.PI*.39:Math.PI*.63,19,pal,.96,5);
   }
-  // spine ridges along the hunched back
-  for (let i = 0; i < 6; i++) {
-    const t = i / 5;
-    const bx = cx - 20 + t * 4, by = 24 + t * 26;
-    c.fillStyle = ra(shade(skin, 0.9), 0.8);
-    c.beginPath(); c.moveTo(bx - 3, by); c.lineTo(bx - 6, by - 4); c.lineTo(bx + 1, by - 1); c.closePath(); c.fill();
+  // Concave chest and predatory silhouette, not a round torso.
+  const torso=()=>{c.beginPath();c.moveTo(cx-7,21);c.bezierCurveTo(cx-16,24,cx-24,32,cx-20,46);
+    c.bezierCurveTo(cx-18,56,cx-11,67,cx-8,83);c.quadraticCurveTo(cx-16,97,cx-11,110);
+    c.lineTo(cx-20,121);c.lineTo(cx-5,114);c.lineTo(cx-2,VH-3);c.lineTo(cx+7,113);c.lineTo(cx+16,120);
+    c.quadraticCurveTo(cx+12,104,cx+10,95);c.bezierCurveTo(cx+7,80,cx+13,68,cx+17,55);
+    c.bezierCurveTo(cx+29,35,cx+19,25,cx+8,23);c.closePath();};
+  const bg=c.createLinearGradient(cx-20,23,cx+25,75);
+  bg.addColorStop(0,col(.40));bg.addColorStop(.29,col(.99));bg.addColorStop(.56,col(.60));bg.addColorStop(1,col(.23));
+  torso();c.fillStyle=bg;c.fill();rimStroke(ink,torso,pal.rim,.4,.54,1.0);
+  c.save();torso();c.clip();
+  mistBlob(c,cx-1,74,11,23,[0,2,5],.79);
+  mistBlob(c,cx+5,51,8,18,[6,10,13],.66);
+  for(let i=0;i<7;i++){
+    const y=40+i*5.6,w=17-i*.94;
+    for(const side of [-1,1]){
+      const rib=()=>{c.beginPath();c.moveTo(cx+side*2.1,y-2);c.bezierCurveTo(cx+side*w*.46,y-5,cx+side*w,y-2,cx+side*w*.91,y+1.9);c.quadraticCurveTo(cx+side*w*.58,y+5,cx+side*4.1,y+5.1);};
+      rib();c.strokeStyle=col(.20,.94);c.lineWidth=2.6-i*.15;c.stroke();
+      c.save();c.translate(-.25,-.65);rib();c.strokeStyle=col(i%3===0?1.25:1.07,.89);c.lineWidth=1.1-i*.06;c.stroke();c.restore();
+    }
   }
-  // long arms with elongated clawed fingers
-  for (const side of [-1, 1]) {
-    const sx = cx + side * 20, sy = 42;
-    const ex = cx + side * 31, ey = 78;
-    const hx = cx + side * 20, hy = 100;
-    c.strokeStyle = 'rgba(3,3,6,0.92)'; c.lineWidth = 7.4;
-    c.beginPath(); c.moveTo(sx, sy); c.quadraticCurveTo(ex, (sy + ey) / 2, ex - side * 2, ey); c.quadraticCurveTo(ex + side * 2, ey + 10, hx, hy); c.stroke();
-    c.strokeStyle = ra(shade(skin, 0.72), 0.95); c.lineWidth = 5.0;
-    c.beginPath(); c.moveTo(sx, sy); c.quadraticCurveTo(ex, (sy + ey) / 2, ex - side * 2, ey); c.quadraticCurveTo(ex + side * 2, ey + 10, hx, hy); c.stroke();
-    c.strokeStyle = ra(shade(skin, 1.1), 0.5); c.lineWidth = 1.1;
-    c.beginPath(); c.moveTo(sx, sy); c.quadraticCurveTo(ex, (sy + ey) / 2, ex - side * 2, ey); c.stroke();
-    drawHand(ink, hx, hy, side > 0 ? Math.PI * 0.42 : Math.PI * 0.58, 20, pal, 0.95, 5);
-  }
-  // head thrust forward with hanging jaw
-  const tilt = g.headTilt * 0.5 + 0.06;
-  drawFace(ink, spec, {
-    cx: cx + 1, cy: 28, rx: 15, ry: 18.5, tilt, skin, style: 'pale',
-    mouthScale: 0.9, mouth: g.mouth === 'none' ? 'jagged' : g.mouth, eyeScale: 0.24, mouthY: 0.66,
-  });
-  // tuft of matted hair on the crown
-  drawHair(ink, spec, { seed: g.seed ^ 0x7c7c, count: 12, cx: cx + 1, cy: 16, rx: 12, ry: 9, len: 15, spread: 22, thick: 0.9 });
+  for(let i=0;i<10;i++){const y=39+i*5.8;mistBlob(c,cx+.2*Math.sin(i),y,2.3,2,skin,.48);}
+  for(let i=0;i<90;i++){const x=cx+(r()-.5)*36,y=47+r()*69;mistBlob(c,x,y,.3+r()*2,.5+r()*1.3,[10,17,18],.11+r()*.22);}
+  c.restore();
+  // Head pushed forward and crooked neck.
+  joint(cx-1,31,9,15,-.27);
+  drawFace(ink,spec,{cx:cx+1,cy:27,rx:16.3,ry:21.6,tilt,skin:mixc(skin,pal.skin,.36),style:'pale',
+    mouthScale:.86,mouth:g.mouth==='none'?'jagged':g.mouth,eyeScale:.27,mouthY:.56});
+  if(g.variant%2===0)drawHair(ink,spec,{seed:g.seed^0x7c7c,count:15,cx:cx+1,cy:13,rx:12,ry:9,len:17,spread:20,thick:.75});
 }
-
 function drawOrb(ink, spec) {
   const c = ink.c, pal = spec.pal, g = spec.g;
   const rng = spec.rng;
@@ -1441,7 +1432,16 @@ export function makeGhostSprite(g, frame = 'idle') {
     const a = ed[i * 4 + 3];
     if (a) emit[i] = a;
   }
+  // Low-amplitude procedural weathering on the rendered form itself.
+  // Correlated noise gives fabric and bone a tangible, non-flat surface.
   const img = ctx.getImageData(0, 0, W, H);
+  const hash=(x,y)=>{let a=Math.imul(x+g.seed,0x45d9f3b)^Math.imul(y+17,0x27d4eb2d);a=Math.imul(a^(a>>>16),0x7feb352d);return ((a^(a>>>15))>>>0)/4294967295;};
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const i=(y*W+x)*4;if(img.data[i+3]<65)continue;
+    const coarse=hash(x>>3,y>>3)-.5,grain=hash(x,y)-.5,mid=hash(x>>1,y>>1)-.5;
+    const m=1+.13*coarse+.065*mid+.065*grain;
+    for(let k=0;k<3;k++)img.data[i+k]=clamp(img.data[i+k]*m,0,255);
+  }
   return { w: W, h: H, data: img.data, emit, smooth: true };
 }
 
