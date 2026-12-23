@@ -250,6 +250,32 @@ export function ensureGhostFrame(g, frame) {
   return sp;
 }
 
+// Scope-only cached variant: preserve every individual's face and colours,
+// remove the faint mist veil, strengthen opacity and lift dark fabric detail.
+// A thin cyan contour makes the silhouette readable against the spectral scene.
+export function ensureScopeFrame(g, frame) {
+  const base = ensureGhostFrame(g, frame);
+  if (base.scopeFrame) return base.scopeFrame;
+  const { w, h, data, emit } = base;
+  const out = new Uint8ClampedArray(data.length);
+  const alphaAt = (x, y) => x >= 0 && x < w && y >= 0 && y < h ? data[(y*w+x)*4+3] : 0;
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+    const i=(y*w+x)*4, a=data[i+3];
+    const around=Math.max(alphaAt(x-2,y),alphaAt(x+2,y),alphaAt(x,y-2),alphaAt(x,y+2));
+    if (a < 46) {
+      if (around >= 120) {
+        out[i]=110; out[i+1]=239; out[i+2]=246; out[i+3]=Math.min(190,around-a);
+      }
+      continue;
+    }
+    // Midtones lift; dark eyes and facial lines are still darker than skin.
+    for (let c=0;c<3;c++) out[i+c]=Math.min(245, 16 + 227 * Math.pow(data[i+c]/255,0.72));
+    out[i+3]=Math.min(255, (a-34)*1.55+35);
+  }
+  base.scopeFrame={ w,h,data:out,emit,smooth:true };
+  return base.scopeFrame;
+}
+
 function eyeLayout(n, rx, ry) {
   if (n === 1) return [[0, -ry * 0.06]];
   if (n === 2) return [[-rx * 0.42, -ry * 0.08], [rx * 0.42, -ry * 0.08]];
@@ -1682,3 +1708,4 @@ export function makeMarkerSprites() {
   }, 64, 64, true);
   return { diamond, aura, seal, shadow, backlight, mote, ring };
 }
+

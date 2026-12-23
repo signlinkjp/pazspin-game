@@ -7,6 +7,7 @@
 export const CLOCK_BASE_TOTAL_SECONDS = 420; // 7:00 at ×1.0 (game: 4:20 at ×1.25 / 4:40 at ×1.5 / 3:30 at ×2)
 
 export const TOTAL_GHOSTS = 50;
+export const ABSORB_RANGE = 1.0; // world tiles = metres; all difficulty levels
 export const HINTS_PER_HOUR = 3;
 export const MAX_HINTS = 9;
 
@@ -92,3 +93,4 @@ export function formatEstimate(seconds) {
   const r = s % 60;
   return `${m}:${String(r).padStart(2, '0')}`;
 }
+

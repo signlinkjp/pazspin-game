@@ -758,9 +758,26 @@ const LOCK_REMAIN = {
   id: '{d}m lagi',
   th: 'อีก {d}ม.',
 };
+const RANGE_COPY = {
+  ja: ['吸引まであと {d}m', '1m以内に近づくと自動で照準が合い、吸引できます。'],
+  en: ['Move {d}m closer', 'Move within 1m to auto-lock and enable Absorb.'],
+  ko: ['{d}m 더 접근', '1m 이내로 접근하면 자동 록온되어 흡수할 수 있습니다.'],
+  'zh-CN': ['再靠近 {d}m', '接近至1米以内即可自动锁定并吸引。'],
+  'zh-TW': ['再靠近 {d}m', '接近至1公尺內即可自動鎖定並吸引。'],
+  es: ['Acércate {d}m', 'Acércate a 1 m o menos para fijar y absorber.'],
+  fr: ['Approchez de {d}m', 'À 1 m ou moins, le verrouillage est automatique et l’aspiration est possible.'],
+  de: ['Noch {d}m näher', 'Innerhalb von 1 m wird automatisch erfasst und Absaugen ist möglich.'],
+  pt: ['Aproxime-se {d}m', 'Aproxime-se a 1 m ou menos para mirar automaticamente e absorver.'],
+  vi: ['Đến gần thêm {d}m', 'Trong vòng 1m, tự động khóa mục tiêu và có thể hút.'],
+  id: ['Mendekat {d}m lagi', 'Dalam jarak 1m, target terkunci otomatis dan bisa diserap.'],
+  th: ['เข้าใกล้อีก {d} ม.', 'เมื่ออยู่ในระยะ 1 เมตร จะล็อกเป้าอัตโนมัติและดูดได้'],
+};
 for (const k of Object.keys(I18N)) {
   I18N[k]['lock.remain'] = LOCK_REMAIN[k] || LOCK_REMAIN.en;
-  I18N[k]['set.version'] = 'v0.3 · Web';
+  const range = RANGE_COPY[k] || RANGE_COPY.en;
+  I18N[k]['lock.approach'] = range[0];
+  I18N[k]['howto.scope.b'] += ' ' + range[1];
+  I18N[k]['set.version'] = 'v0.4 · Web';
 }
 
 export const SUPPORTED_LANGS = Object.keys(I18N);
@@ -790,3 +807,4 @@ export function ghostName(lang, g) {
 export function traitName(lang, tr) {
   return lang === 'ja' ? tr.ja : tr.en;
 }
+

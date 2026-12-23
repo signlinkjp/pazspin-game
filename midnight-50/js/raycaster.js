@@ -463,6 +463,7 @@ export class Renderer {
     // --------------------------- SPRITES --------------------------------
     const invDet = 1 / (planeX * dirY - dirX * planeY);
     let maxSpriteScale = 0;
+    this.scopeGhostProjections = new Map();
     if (sprites && sprites.length) {
       const sorted = sprites.slice().sort((a, b) => {
         const da = (a.x - posX) ** 2 + (a.y - posY) ** 2;
@@ -474,6 +475,7 @@ export class Renderer {
         const tX = invDet * (dirY * relX - dirX * relY);
         let tY = invDet * (-planeY * relX + planeX * relY);
         if (tY < 0.02) continue;
+        const rawDepth = tY;
         // near clamp: a ghost / furniture standing on the lens is drawn at a
         // minimum distance so its sprite never explodes over the whole screen
         if (tY < SPRITE_MIN_DIST) tY = SPRITE_MIN_DIST;
@@ -484,7 +486,13 @@ export class Renderer {
         // max draw-scale cap: no sprite taller than rh * MAX_SPRITE_SCALE
         const fullH = unit * s.height;
         let unitEff = unit;
-        if (fullH > rh * MAX_SPRITE_SCALE) unitEff = unit * (rh * MAX_SPRITE_SCALE / fullH);
+        // The circular scope, not the tall phone screen, determines the
+        // maximum body size: this keeps the head and silhouette in the lens.
+        const spectral = scope && !!s.spectral;
+        const lensMin = Math.min(rw, rh);
+        const aspect = sw / sh;
+        const capH = spectral ? Math.min(lensMin * 0.64 / Math.max(1, aspect), rh * MAX_SPRITE_SCALE) : rh * MAX_SPRITE_SCALE;
+        if (fullH > capH) unitEff = unit * capH / fullH;
         const hPx = unitEff * s.height;
         if (hPx < 0.5) continue;
         if (hPx / rh > maxSpriteScale) maxSpriteScale = hPx / rh;
@@ -493,7 +501,12 @@ export class Renderer {
         const wk = warp ? clamp(warp.k || 0, 0, 1.2) : 0;
         const effH = hPx * (1 + 0.55 * wk);
         const left = cx - wPx / 2 + (s.jx || 0) * wPx;
-        const top = horizon + unitEff * (0.5 - s.zBase) - hPx + (s.jy || 0) * hPx;
+        const worldTop = horizon + unitEff * (0.5 - s.zBase) - hPx + (s.jy || 0) * hPx;
+        // At close range use the lens-safe vertical band. Horizontal position
+        // and actual wall/furniture clipping remain world-space.
+        const lensCenter = rh * 0.46;
+        const lensHalf = lensMin * 0.35;
+        const top = spectral ? clamp(worldTop, lensCenter-lensHalf, lensCenter+lensHalf-effH) : worldTop;
         const x0 = Math.max(0, Math.floor(left));
         const x1 = Math.min(rw - 1, Math.ceil(left + wPx) - 1);
         const y0 = Math.max(0, Math.floor(top));
@@ -507,19 +520,21 @@ export class Renderer {
         const emArr = sp.emit || null;
         const smooth = !!sp.smooth;
         // spectral lens: ghosts read as cold cyan spectres with warm/white eyes
-        const tintR = scope ? 0.44 : 1, tintG = scope ? 1.00 : 1, tintB = scope ? 1.12 : 1;
-        const addR = scope ? 0 : 0, addG = scope ? 4 : 0, addB = scope ? 8 : 0;
+        const tintR = spectral ? 0.96 : scope ? 0.44 : 1, tintG = 1, tintB = spectral ? 1.03 : scope ? 1.12 : 1;
+        const addR = 0, addG = spectral ? 0 : scope ? 4 : 0, addB = spectral ? 0 : scope ? 8 : 0;
         const emR = scope ? 1.18 : 1.12, emG = scope ? 1.04 : 1.12, emB = scope ? 0.92 : 1.12;
         const emAdd = 26;
         if (smooth) {
+          let bodyPixels = 0;
+          const depth = spectral ? rawDepth : tY;
           const uStep = sw / wPx;
           const vStep = sh / effH;
           const nozzleX = warp ? warp.nx : 0;
           for (let x = x0; x <= x1; x++) {
-            if (zBuf[x] < tY - 0.04) continue;
+            if (zBuf[x] < depth - 0.04) continue;
             let idx = y0 * rw + x;
             for (let y = y0; y <= y1; y++, idx += rw) {
-              if (dBuf[idx] < tY - 0.04) continue;
+              if (dBuf[idx] < depth - 0.04) continue;
               const vD = (y + 0.5 - top) / effH;
               let vf, uf;
               if (wk > 0.01) {
@@ -569,6 +584,7 @@ export class Renderer {
                 }
               }
               if (cr > 255) cr = 255; if (cg > 255) cg = 255; if (cb > 255) cb = 255;
+              if (spectral && alpha > 0.38) bodyPixels++;
               const d = out[idx];
               const ia = 1 - alpha;
               const r = (d & 255) * ia + cr * alpha;
@@ -576,6 +592,16 @@ export class Renderer {
               const b = ((d >> 16) & 255) * ia + cb * alpha;
               out[idx] = 0xff000000 | ((b | 0) << 16) | ((g | 0) << 8) | (r | 0);
             }
+          }
+          if (spectral && s.ghostIdx !== undefined) {
+            const xScale = this.cssW/rw, yScale = this.cssH/rh;
+            const swidth=wPx*xScale, sheight=effH*yScale;
+            const sx=(left+wPx/2)*xScale, sy=(top+effH/2)*yScale;
+            const inLens = Math.hypot(sx-this.cssW/2, sy-this.cssH*0.46) < Math.min(this.cssW,this.cssH)*0.42;
+            this.scopeGhostProjections.set(s.ghostIdx, {
+              visible: inLens && bodyPixels > 10, occluded: bodyPixels <= 10,
+              sx, sy, width:swidth, height:sheight, bodyPixels,
+            });
           }
           continue;
         }
@@ -755,6 +781,10 @@ export class Renderer {
       }
     }
     ctx.restore();
+  }
+
+  ghostProjection(idx) {
+    return this.scopeGhostProjections?.get(idx) || null;
   }
 
   /** Project a world point to CSS pixels (uses the camera of the last render). */
@@ -1072,3 +1102,4 @@ function cPlaneLen(cam) {
   const l = Math.hypot(cam.planeX || 0, cam.planeY || 0);
   return l > 0.01 ? l : BASE_PLANE;
 }
+
