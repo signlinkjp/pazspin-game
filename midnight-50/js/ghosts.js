@@ -37,12 +37,12 @@ export const RARITY_KEYS = ['normal', 'rare', 'mutant'];
 //  beast   = 痩せた長指の異形
 //  orb     = 煙の群霊 (霧の中の無数の顔)
 const BODY_TYPES = ['wispy', 'hooded', 'blob', 'cracked', 'doll', 'beast', 'orb'];
-const MOUTHS = ['o', 'grin', 'jagged', 'stitch', 'wide', 'none'];
+const MOUTHS = ['jagged', 'wide', 'jagged', 'grin', 'wide', 'o'];  // scarier bias, removed stitch/none
 const EYE_COUNTS = [1, 2, 2, 2, 3, 4];
 const EYE_STYLES = ['pin', 'white', 'slit', 'void', 'bulge'];
 const GLOWS = ['pulse', 'flicker', 'shimmer', 'ring'];
 const MOTIONS = ['bob', 'weave', 'drift', 'hover'];
-const EYE_COLORS = ['#fff6c8', '#ffffff', '#d8fbff', '#ffe2a8', '#c6ffd9'];
+const EYE_COLORS = ['#ff2020', '#ff4040', '#ff0000', '#cc0000', '#ff3030', '#8b0000'];  // blood red eyes
 
 // High-resolution sprite canvas per archetype (zero image files — Canvas 2D).
 const SPRITE_DIMS = {
@@ -161,7 +161,7 @@ export function generateGhosts(seed, spots, count, diff) {
     g.hue2 = (g.hue + 30 + Math.floor(r() * 50)) % 360;
     g.bodyType = pick(r, BODY_TYPES);
     g.mouth = pick(r, MOUTHS);
-    g.eyeCount = pick(r, EYE_COUNTS);
+    g.eyeCount = pick(r, [2,3,3,4,4,5,6]);
     g.glow = pick(r, GLOWS);
     g.motion = pick(r, MOTIONS);
     g.eyeColor = pick(r, EYE_COLORS);
@@ -484,7 +484,7 @@ function drawMouth(ink,spec,x,y,w,kind,o={}){
   mistBlob(c,0,hh*.27,ww*1.30,hh*1.38,[15,10,18],.72);
   shape();const gr=c.createLinearGradient(0,top,0,bottom);gr.addColorStop(0,'#302227');gr.addColorStop(.24,'#050508');gr.addColorStop(.78,'#09080d');gr.addColorStop(1,'#2c2029');c.fillStyle=gr;c.fill();c.strokeStyle='rgba(10,10,14,.85)';c.lineWidth=.55;c.stroke();
   c.save();shape();c.clip();
-  const teeth=kind==='o'?4:kind==='grin'?10:kind==='jagged'?8:7;
+  const teeth=kind==='o'?6:kind==='grin'?14:kind==='jagged'?16:10;
   for(const side of [-1,1])for(let i=0;i<teeth;i++){
     const t=(i+.5)/teeth, tx=(t*2-1)*ww*.87;
     const arc=Math.sin(t*Math.PI), tw=ww*(1.58/teeth)*(.69+r()*.25);
@@ -552,7 +552,7 @@ function drawFace(ink,spec,f) {
     c.fillStyle=i%4===0?ra(hi,.12+rand()*.25):'rgba(18,15,22,'+(.09+rand()*.23)+')';
     c.fillRect(x,y,r,r*(.6+rand()*1.2));
   }
-  const nCracks=mask?9:4;
+  const nCracks=mask?18:12;
   for(let j=0;j<nCracks;j++){
     let x=(rand()-.5)*rx*1.8,y=(rand()-.5)*ry*1.6;
     const pts=[[x,y]],steps=3+Math.floor(rand()*4);
@@ -573,7 +573,7 @@ function drawFace(ink,spec,f) {
   for(let k=0;k<4;k++){
     const y=-ry*(.73-k*.085),w=rx*(.49+k*.055);
     c.beginPath();c.moveTo(-w,y);c.quadraticCurveTo(-rx*.1,y-ry*.06,w*.85,y+ry*.022);
-    c.strokeStyle='rgba(20,21,25,.35)';c.lineWidth=.33;c.stroke();
+    c.strokeStyle=j%3===0?'rgba(140,15,25,0.7)':'rgba(20,21,25,.55)';c.lineWidth=.33;c.stroke();
   }
   for(const side of [-1,1]){
     for(let k=0;k<4;k++){
@@ -593,7 +593,7 @@ function drawFace(ink,spec,f) {
     const oval=()=>{c.beginPath();c.moveTo(-erx*1.43,-ery*.13);
       c.bezierCurveTo(-erx*.93,-ery*1.16,erx*.68,-ery*1.24,erx*1.30,-ery*.12);
       c.bezierCurveTo(erx*.96,ery*.94,-erx*.76,ery*1.15,-erx*1.43,-ery*.13);c.closePath()};
-    mistBlob(c,0,.11*ery,erx*1.94,ery*1.72,[1,2,4],.95);
+    mistBlob(c,0,.11*ery,erx*2.4,ery*2.1,[1,1,3],0.98);
     oval();c.fillStyle='#050609';c.fill();
     c.strokeStyle=tone(.87,.73);c.lineWidth=Math.max(.28,erx*.07);c.stroke();
     c.save();oval();c.clip();
@@ -640,7 +640,7 @@ function drawFace(ink,spec,f) {
     const my=ry*(f.mouthY??.54),mw=rx*(f.mouthScale||.74);
     mistBlob(c,0,my,mw*1.10,ry*.21,[9,9,12],.62);
     let kind=f.mouth||g.mouth;
-    if(kind==='none'&&!mask)kind='stitch';
+    if(kind==='none'||kind==='stitch'||kind==='o')kind='jagged';
     drawMouth(ink,spec,asym*rx*.5,my,mw,kind,{agony});
   }
   c.restore();
