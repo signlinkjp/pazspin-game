@@ -11,11 +11,11 @@ import {
 import { SPOTS, TOTAL_SPOTS, TOTAL_HIDE_SPOTS } from './spots.js';
 import { FURNITURE, furnName, initFurnitureSprites, resetFurnitureState } from './furniture.js';
 import { createTextures } from './textures.js';
-import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS } from './ghosts.js?v=0.4.0';
+import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS } from './ghosts.js?v=0.6.0';
 import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.5.0';
 import { ViewModel } from './viewmodel.js';
 import { AudioEngine } from './audio.js';
-import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.5.0';
+import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.6.0';
 import {
   CLOCK_SPEEDS, DIFFICULTIES, LANGUAGES, DEFAULT_DIFFICULTY, DEFAULT_CLOCK, DEFAULT_LANG,
   CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, ABSORB_RANGE,
@@ -1036,6 +1036,8 @@ function captureGhost(g) {
   updateHud();
   const pendingClear = G.captured >= TOTAL_GHOSTS;
   showCutin(g, entry, pendingClear);
+  // Only idle portrait is needed after capture. Release high-res animation buffers.
+  if (g.frames) { for(const key of Object.keys(g.frames)) { if(key!=='idle') delete g.frames[key]; } if(g.frames.idle) delete g.frames.idle.scopeFrame; }
 }
 
 /* -------------------- SEALED! CUT-IN (1.35s, tap skip) ------------------- */
@@ -2025,7 +2027,7 @@ function buildSprites(now, pose) {
     if (g.floor !== camFloor) continue;
     const age = (now - g.revealedAt) / 1000;
     const grow = clamp(age * 2.6, 0, 1);
-    const hover = g.hoverHeight + 0.04 * Math.sin(tsec * 2.1 + g.bobPhase);
+    const hover = g.hoverHeight + 0.035 * Math.sin(tsec * 2.1 + g.bobPhase) + 0.012*Math.sin(tsec*5.7+g.glowPhase);
     let pulse = 1;
     if (g.glow === 'pulse') pulse = 1 + 0.2 * Math.sin(tsec * 4 + g.glowPhase);
     else if (g.glow === 'flicker') pulse = Math.sin(tsec * 17 + g.glowPhase) > 0.2 ? 1.18 : 0.72;
@@ -2046,7 +2048,7 @@ function buildSprites(now, pose) {
         const blinkPhase = (tsec + g.blinkOffset) % g.blinkPeriod;
         const glitchPhase = (tsec + g.glitchOffset) % g.glitchPeriod;
         if (agonizing) frame = 'agony';
-        else if (glitchPhase < 0.085) { frame = 'agony'; G.glitchUntil = Math.max(G.glitchUntil, now + 120); }
+        else if (glitchPhase < 0.30) { frame = 'agony'; } // disturbing expression, no extra screen flash
         else if (blinkPhase < 0.13) frame = 'blink';
       } else if (!inScope && inView) {
         const blinkPhase = (tsec + g.blinkOffset) % (g.blinkPeriod * 1.7);
@@ -2055,9 +2057,9 @@ function buildSprites(now, pose) {
     }
     const sp = ensureScopeFrame(g, frame);
     let h = g.height * (0.3 + 0.7 * grow);
-    let bright = inScope ? 1.04 + 0.10 * pulse : 0.94 * pulse;
+    let bright = inScope ? 1.04 + 0.055 * pulse : 0.93 + 0.06 * pulse;
     let alpha = inScope ? (0.95 + 0.05 * grow) * Math.min(1, grow * 2) : (0.9 + 0.08 * Math.sin(tsec * 3.3 + g.glowPhase)) * grow;
-    let jx = 0, jy = 0;
+    let jx = Math.sin(tsec*1.63+g.bobPhase)*.012 + Math.sin(tsec*4.4+g.glowPhase)*.006, jy = Math.sin(tsec*2.12+g.bobPhase)*.009;
     // ---- target highlight: locked ghost glows and pulses so it is unmistakable
     if (locked) {
       bright *= inScope ? 1.05 : 1.18 + 0.10 * Math.sin(tsec * 12);
@@ -2066,7 +2068,7 @@ function buildSprites(now, pose) {
       out.push({
         sprite: markerSprites.aura, x: drawGX, y: drawGY,
         zBase: 0.02 + hover * 0.5 + h * 0.5 - auH * 0.5, height: auH,
-        alpha: inScope ? 0.17 : 0.5 + 0.24 * Math.sin(tsec * 8 + 1), brightness: 1.4, fogAmt: 0.14,
+        alpha: inScope ? 0.085 : 0.21 + 0.10 * Math.sin(tsec * 8 + 1), brightness: 1.4, fogAmt: 0.14,
       });
     }
     // ---- ground contact shadow + cold back-light rim + spirit motes ----
@@ -2080,7 +2082,7 @@ function buildSprites(now, pose) {
     out.push({
       sprite: markerSprites.backlight, x: drawGX, y: drawGY,
       zBase: 0.02 + hover * 0.5 + h * 0.5 - haloH * 0.5, height: haloH,
-      alpha: (inScope ? 0.12 : 0.34) * grow * (0.8 + 0.2 * Math.sin(tsec * 2.3 + g.bobPhase)) * (locked ? 1.5 : 1),
+      alpha: (inScope ? 0.075 : 0.16) * grow * (0.8 + 0.2 * Math.sin(tsec * 2.3 + g.bobPhase)) * (locked ? 1.5 : 1),
       brightness: 1.0, fogAmt: 0.2,
     });
     for (let k = 0; k < 4; k++) {
@@ -2126,7 +2128,7 @@ function buildSprites(now, pose) {
       h *= 1 + 0.06 * Math.sin(tsec * 41 + g.bobPhase) - (G.suctionHeld ? 0.16 * gk : 0);
       jx = Math.sin(tsec * 63 + g.bobPhase) * (0.034 + 0.022 * gk) + Math.sin(tsec * 17.3) * 0.012;
       jy = Math.sin(tsec * 53 + g.bobPhase * 2) * (0.02 + 0.012 * gk) + (G.suctionHeld ? 0.06 + 0.05 * gk : 0.02);
-      bright *= 1.16 + 0.12 * Math.sin(tsec * 37);
+      bright *= 1.04 + 0.035 * Math.sin(tsec * 37);
       alpha = Math.min(1, alpha + 0.08);
       const swap = ensureScopeFrame(g, Math.sin(tsec * 29 + g.bobPhase) > 0.25 ? 'agony' : 'idle');
       const warpK = clamp(0.30 + 0.62 * G.gauge + (G.suctionHeld ? 0.26 : 0), 0, 1.1);
@@ -2874,7 +2876,7 @@ function debugFaceSpot(idx) {
 
 function installDebugApi() {
   window.__midnight50 = {
-    version: '0.5.0',
+    version: '0.6.0',
     spots: SPOTS,
     furniture: FURNITURE,
     areas: AREAS,

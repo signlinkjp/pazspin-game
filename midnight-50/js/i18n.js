@@ -1010,7 +1010,7 @@ for (const k of Object.keys(I18N)) {
   I18N[k]['lock.hold']=v[2];
   I18N[k]['scope.hold']=v[2];
   I18N[k]['howto.scope.b']=v[v.length-1];
-  I18N[k]['set.version']='v0.5 · Web';
+  I18N[k]['set.version']='v0.6 · Web';
 }
 
 export const SUPPORTED_LANGS = Object.keys(I18N);
