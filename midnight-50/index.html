@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>MIDNIGHT 50 — 1:00→4:00</title>
-  <link rel="stylesheet" href="css/style.css?v=0.5.1" />
+  <link rel="stylesheet" href="css/style.css?v=0.7.0" />
 </head>
 <body>
 <div id="app">
@@ -36,12 +36,12 @@
       </div>
       <button id="btnPause" class="icon-btn" aria-label="Settings" title="Settings">⚙</button>
     </div>
+    <div id="quotaBadge" class="quota-badge" data-state="pending" aria-live="off">
+      <span class="quota-ico">⏱</span><span id="quotaText" class="quota-text">次ノルマ：あと15体（02:00まで）</span>
+    </div>
     <div class="hud-chips">
       <div class="chip chip-ghost" id="chipGhost" title="">
         <span class="chip-ico">👻</span><span class="chip-num"><b id="numGhost">0</b>/50</span>
-      </div>
-      <div class="chip chip-spot" id="chipSpot" title="">
-        <span class="chip-ico">🔍</span><span class="chip-num"><b id="numSpot">0</b>/<span id="numSpotTotal">216</span></span>
       </div>
       <div class="chip chip-hint" id="chipHint" title="">
         <span class="chip-ico">💡</span><span class="chip-num" id="numHint">3</span>
@@ -174,6 +174,15 @@
       <div class="tg-orbit"><span id="tgArrow" class="tg-arrow">▲</span></div>
       <span id="tgDist" class="tg-dist">—</span>
     </div>
+    <!-- v0.7: scope-only distance meter, direction arrow and perspective scale -->
+    <div id="scopeMeter" class="scope-meter" aria-live="off">
+      <div class="sm-sensor"><span id="smArrow" class="sm-arrow">▲</span></div>
+      <div class="sm-read"><span class="sm-label" data-i18n="scope.dist">距離</span><b id="smDist">--.-m</b></div>
+      <div class="sm-scale">
+        <div class="sm-track"><span id="smMarker" class="sm-marker"></span></div>
+        <div id="smTicks" class="sm-ticks" aria-hidden="true"></div>
+      </div>
+    </div>
     <div class="scope-bottom">
     </div>
   </div>
@@ -193,8 +202,8 @@
       <button id="btnScope" class="act-btn act-scope" type="button">
         <span class="act-ico">◎</span><span class="act-txt" id="scopeBtnLabel" data-i18n="btn.scope">スコープ</span>
       </button>
-      <button id="btnInteract" class="act-btn act-interact" type="button">
-        <span class="act-ico" id="interactIcon">🔎</span><span class="act-txt" id="interactLabel" data-i18n="btn.search">調べる</span>
+      <button id="btnScopeHint" class="act-btn act-scope-hint" type="button" title="スコープを構える">
+        <span class="act-ico">◎</span><span class="act-txt" data-i18n="hint.scopeRequired">スコープで捉えろ</span>
       </button>
       <button id="btnSuction" class="act-btn act-suction" type="button">
         <span class="suction-ring"></span>
@@ -226,7 +235,7 @@
 
     <div class="title-content">
       <div class="title-topline">
-        <span class="brand-chip">T-maks original horror · Web v0.6.1</span>
+        <span class="brand-chip">T-maks original horror · Web v0.7.0</span>
         <label class="lang-mini">
           <span aria-hidden="true">🌐</span>
           <select id="titleLang" aria-label="Language"></select>
@@ -278,7 +287,7 @@
       <footer class="title-credit">
         <span>Audio: CC0 (Kenney · OpenGameArt · HydeCo) / Web Audio</span>
         <span>UI reference: OpenGame Game UI Database</span>
-        <span>Zero image files · 100% procedural Canvas/SVG</span>
+        <span>Painted horror ghosts: 7 transparent WebP · UI 100% procedural Canvas/SVG</span>
       </footer>
     </div>
   </section>
@@ -290,12 +299,10 @@
       <div class="howto-list">
         <div class="howto-item"><div class="howto-ico">🎯</div><div><h3 data-i18n="howto.goal.t">目的</h3><p data-i18n="howto.goal.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">🕹️</div><div><h3 data-i18n="howto.controls.t">操作</h3><p data-i18n="howto.controls.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">👁️</div><div><h3 data-i18n="howto.modes.t">裸眼とスコープ</h3><p data-i18n="howto.modes.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">◎</div><div><h3 data-i18n="howto.scope.t">スコープと捕獲</h3><p data-i18n="howto.scope.b"></p></div></div>
-        <div class="howto-item"><div class="howto-ico">🔎</div><div><h3 data-i18n="howto.hide.t">調べる・隠れる</h3><p data-i18n="howto.hide.b"></p></div></div>
-        <div class="howto-item"><div class="howto-ico">🛋️</div><div><h3 data-i18n="howto.furn.t">家具の調査・隠れ場所</h3><p data-i18n="howto.furn.b"></p></div></div>
-        <div class="howto-item"><div class="howto-ico">📖</div><div><h3 data-i18n="howto.codex.t">捕獲カットインと図鑑</h3><p data-i18n="howto.codex.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">⏱</div><div><h3 data-i18n="howto.quota.t">時間ノルマと解放</h3><p data-i18n="howto.quota.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">💡</div><div><h3 data-i18n="howto.hint.t">ヒント</h3><p data-i18n="howto.hint.b"></p></div></div>
-        <div class="howto-item"><div class="howto-ico">🔔</div><div><h3 data-i18n="howto.time.t">時間切れ</h3><p data-i18n="howto.time.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">👻</div><div><h3 data-i18n="howto.diff.t">難易度</h3><p data-i18n="howto.diff.b"></p></div></div>
       </div>
       <button id="btnHowtoBack" class="btn-primary slim" type="button" data-i18n="howto.back">戻る</button>
@@ -426,6 +433,7 @@
       <div class="end-eyebrow" id="goEyebrow" data-i18n="gameover.eyebrow">04:00 AM — 夜明け</div>
       <h2 class="end-title go-title" id="goTitle" data-i18n="gameover.title">封印決壊！</h2>
       <p class="end-sub" id="goSub" data-i18n="gameover.sub"></p>
+      <div class="go-quota" id="goQuota"><b id="goQuotaMain"></b><span id="goQuotaShort"></span></div>
       <div class="end-stats">
         <div><span class="st-label" data-i18n="gameover.captured">回収</span><b id="goCaptured">0 / 50</b></div>
         <div><span class="st-label" data-i18n="gameover.spots">調査</span><b id="goSpots">0 / 216</b></div>
@@ -464,7 +472,7 @@
   </section>
 </div>
 
-<script type="module" src="js/game.js?v=0.6.1"></script>
+<script type="module" src="js/game.js?v=0.7.0"></script>
 </body>
 </html>
 

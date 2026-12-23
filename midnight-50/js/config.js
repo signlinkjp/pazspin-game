@@ -2,14 +2,23 @@
 //  MIDNIGHT 50 — TUNING CENTER
 //  ★ 1×のとき、ゲーム内時計 01:00 → 04:00 (3時間) に使う実時間（秒）。
 //    ここ1箇所を変えるだけで全時計モードの実時間が一括で変わります。
-//    例: 10800 にすると ×1.0 が「実時間3時間のガチ恐怖」になります。
+//    v0.7: 1時間ノルマ15体 / 2時間30体 / 3時間50体がスリリングに達成可能な
+//    15分（×1.0）に調整（×1.25=12:00 / ×1.5=10:00 / ×2.0=7:30）。
 // ============================================================================
-export const CLOCK_BASE_TOTAL_SECONDS = 420; // 7:00 at ×1.0 (game: 4:20 at ×1.25 / 4:40 at ×1.5 / 3:30 at ×2)
+export const CLOCK_BASE_TOTAL_SECONDS = 900; // 15:00 at ×1.0 (game: 12:00 at ×1.25 / 10:00 at ×1.5 / 7:30 at ×2)
 
 export const TOTAL_GHOSTS = 50;
 export const ABSORB_RANGE = 1.0; // world tiles = metres; all difficulty levels
 export const HINTS_PER_HOUR = 3;
 export const MAX_HINTS = 9;
+
+// v0.7 hourly quotas: by 02:00 ≥15 sealed, by 03:00 ≥30, by 04:00 all 50.
+// Missing a deadline releases every captured ghost immediately (defeat).
+export const QUOTAS = [
+  { hour: 2, need: 15, key: 'quota.h1' },
+  { hour: 3, need: 30, key: 'quota.h2' },
+  { hour: 4, need: 50, key: 'quota.h3' },
+];
 
 // Clock speed multipliers (selectable in title / settings).
 export const CLOCK_SPEEDS = [

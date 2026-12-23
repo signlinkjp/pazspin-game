@@ -11,16 +11,17 @@ import {
 import { SPOTS, TOTAL_SPOTS, TOTAL_HIDE_SPOTS } from './spots.js';
 import { FURNITURE, furnName, initFurnitureSprites, resetFurnitureState } from './furniture.js';
 import { createTextures } from './textures.js';
-import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS } from './ghosts.js?v=0.6.1';
+import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS, preloadGhostSprites, ghostSpriteStatus } from './ghosts.js?v=0.7.0';
 import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.5.0';
 import { ViewModel } from './viewmodel.js';
 import { AudioEngine } from './audio.js';
-import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.6.1';
+import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.7.0';
 import {
   CLOCK_SPEEDS, DIFFICULTIES, LANGUAGES, DEFAULT_DIFFICULTY, DEFAULT_CLOCK, DEFAULT_LANG,
-  CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, ABSORB_RANGE,
+  CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, ABSORB_RANGE, QUOTAS,
   clockSecondsTotal, formatEstimate,
-} from './config.js?v=0.4.0';
+} from './config.js?v=0.7.0';
+import { evaluateQuotas, isQuotaUrgent } from './rules.js?v=0.7.0';
 import { clamp, angleDiff, hashString, lerp, TAU, mulberry32 } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
@@ -93,6 +94,11 @@ const G = {
   totalSec: CLOCK_BASE_TOTAL_SECONDS,
   elapsed: 0,        // real seconds played in this run
   hourIndex: 1,
+  quota: null,
+  quotaFail: null,
+  scopeHintT: 0,
+  onStairsTile: false,
+  stairCooldown: 0,
   hints: HINTS_PER_HOUR,
   captured: 0,
   investigated: 0,
@@ -186,7 +192,8 @@ function cacheDom() {
   const ids = [
     'app', 'view', 'fxVignette', 'fxHeart', 'fxSuction', 'fxFlash', 'hiddenOverlay',
     'hud', 'floorBadge', 'areaIcon', 'areaName', 'hudClock', 'clockText', 'btnPause',
-    'chipGhost', 'numGhost', 'chipSpot', 'numSpot', 'numSpotTotal', 'chipHint', 'numHint', 'chipHidden',
+    'quotaBadge', 'quotaText',
+    'chipGhost', 'numGhost', 'chipHint', 'numHint', 'chipHidden',
     'areaBanner', 'areaBannerIcon', 'areaBannerText',
     'hintToast', 'hintFloor', 'hintRoom', 'hintSpot', 'hintRadar', 'hintArrow',
     'signal', 'clockFlash', 'prompt', 'promptIcon', 'promptText',
@@ -194,7 +201,8 @@ function cacheDom() {
     'scopeOverlay', 'sensorArrow', 'sensorDist', 'emfCanvas', 'emfBars', 'emfLevel', 'scopeNeedle',
     'scopeTargetLabel', 'scopeTarget', 'scopeDist', 'lockReticle', 'lockName', 'lockRing', 'lockPct', 'scopePrompt',
     'controls', 'joystick', 'joyKnob', 'btnHint', 'hintBadge', 'btnScope', 'scopeBtnLabel',
-    'btnInteract', 'interactIcon', 'interactLabel', 'btnSuction', 'suctionFill', 'suctionLabel', 'pcHint',
+    'btnSuction', 'suctionFill', 'suctionLabel', 'btnScopeHint', 'pcHint',
+    'scopeMeter', 'smArrow', 'smDist', 'smMarker', 'smTicks',
     'huntPanel', 'huntTitle', 'huntDetail', 'huntRange', 'huntArrow', 'huntProgress', 'huntProgressFill',
     'btnCodex', 'numCodex', 'numCodexTotal', 'lockHint',
     'cutin', 'cutinSealed', 'cutinPortrait', 'cutinName', 'cutinRarity', 'cutinFamily', 'cutinPlace', 'cutinCount', 'cutinSkip',
@@ -203,7 +211,7 @@ function cacheDom() {
     'screenTitle', 'titleLang', 'diffSel', 'clockSel', 'clockNote', 'startBtn', 'btnHowto', 'btnSettingsTitle',
     'screenHowto', 'btnHowtoBack',
     'screenSettings', 'soundSel', 'setLang', 'sizeSel', 'setSens', 'sensVal', 'setDiffSel', 'setClockSel', 'clockNote2', 'btnSettingsBack', 'setAudioBody', 'setTechBody',
-    'screenGameover', 'releaseFx', 'goEyebrow', 'goTitle', 'goSub', 'goCaptured', 'goSpots', 'goFloor', 'goTime', 'goCodexList', 'btnGoRetry', 'btnGoTitle',
+    'screenGameover', 'releaseFx', 'goEyebrow', 'goTitle', 'goSub', 'goQuotaMain', 'goQuotaShort', 'goCaptured', 'goSpots', 'goFloor', 'goTime', 'goCodexList', 'btnGoRetry', 'btnGoTitle',
     'screenClear', 'clEyebrow', 'clTitle', 'clSub', 'clCaptured', 'clSpots', 'clTime', 'clReal', 'clCodexList', 'btnClRetry', 'btnClTitle',
   ];
   for (const id of ids) dom[id] = $(id);
@@ -264,8 +272,6 @@ let lastClockStr = '';
 let areaBannerToken = 0;
 function updateHud() {
   dom.numGhost.textContent = String(G.captured);
-  dom.numSpot.textContent = String(G.investigated);
-  dom.numSpotTotal.textContent = String(TOTAL_SPOTS);
   dom.numHint.textContent = String(G.hints);
   if (dom.numCodex) dom.numCodex.textContent = String(G.captured);
   if (dom.numCodexTotal) dom.numCodexTotal.textContent = String(TOTAL_GHOSTS);
@@ -274,10 +280,9 @@ function updateHud() {
   dom.hintBadge.classList.toggle('zero', G.hints <= 0);
   dom.chipHint.classList.toggle('zero', G.hints <= 0);
   dom.chipGhost.title = t(settings.lang, 'hud.ghosts');
-  dom.chipSpot.title = t(settings.lang, 'hud.spots');
   dom.chipHint.title = t(settings.lang, 'hud.hints');
   dom.chipHidden.title = t(settings.lang, 'hud.hidden');
-  dom.numSpotTotal.parentElement.parentElement.title = t(settings.lang, 'hud.spots');
+  updateQuotaHud();
 }
 function updateClock(force = false) {
   const h = currentGameHour();
@@ -288,59 +293,76 @@ function updateClock(force = false) {
     dom.hudClock.classList.toggle('danger', h >= 3.5);
   }
 }
+
+/* ---- v0.7: hourly quota badge (next quota / cleared / urgent blink) ---- */
+let lastQuotaStr = '', lastQuotaState = '';
+function updateQuotaHud() {
+  if (!dom.quotaBadge) return;
+  const h = currentGameHour();
+  const qs = evaluateQuotas(h, G.captured);
+  G.quota = qs;
+  const q = qs.next;
+  let state = 'pending', text = '';
+  if (!q) {
+    state = 'done';
+    text = t(settings.lang, 'quota.allClear');
+  } else if (q.met) {
+    state = 'done';
+    text = t(settings.lang, 'quota.met', { need: q.need, time: `${pad2(q.hour)}:00` });
+  } else {
+    const urgent = isQuotaUrgent(q, h, G.totalSec);
+    state = urgent ? 'urgent' : 'pending';
+    text = t(settings.lang, 'quota.next', { n: q.remaining, time: `${pad2(q.hour)}:00` });
+  }
+  if (text !== lastQuotaStr || state !== lastQuotaState) {
+    lastQuotaStr = text; lastQuotaState = state;
+    dom.quotaBadge.dataset.state = state;
+    dom.quotaText.textContent = text;
+  }
+  G.quotaUrgent = isQuotaUrgent(q, h, G.totalSec);
+}
+
+/* ---- v0.7: perspective distance scale inside the scope ---- */
+function buildScopeScale() {
+  if (!dom.smTicks) return;
+  dom.smTicks.innerHTML = '';
+  const maxD = G.diff.lockRange;
+  for (let d = 1; d <= maxD; d += 1) {
+    const tick = document.createElement('span');
+    tick.className = 'sm-tick';
+    tick.style.left = `${((d / maxD) * 100).toFixed(1)}%`;
+    tick.dataset.m = String(d);
+    const lab = document.createElement('i');
+    lab.textContent = `${d}m`;
+    tick.appendChild(lab);
+    dom.smTicks.appendChild(tick);
+  }
+}
+
 let promptCache = { mode: 'init', text: '' };
-let btnCache = 'init';
 function updateButtonAndPrompt() {
   // floors / area
   dom.floorBadge.textContent = `${G.floor}F`;
   dom.floorBadge.classList.toggle('f2', G.floor === 2);
-
-  // contextual action button
-  let st;
-  if (G.hidden) st = 'exit';
-  else if (G.nearStairs) st = G.floor === 1 ? 'stairsUp' : 'stairsDown';
-  else if (G.furnFirst && G.targetFurn) st = (G.targetFurn.hide && G.targetFurn.investigated) ? 'hide' : 'search';
-  else if (G.targetSpot && G.targetSpot.hide && G.targetSpot.investigated) st = 'hide';
-  else st = 'search';
-  if (st !== btnCache) {
-    btnCache = st;
-    dom.interactLabel.textContent = t(settings.lang, 'btn.' + st);
-    dom.interactIcon.textContent = st === 'hide' ? '🫥' : st === 'exit' ? '🚪' : (st === 'stairsUp' || st === 'stairsDown') ? '🪜' : '🔎';
-    dom.btnInteract.classList.toggle('hide-mode', st === 'hide');
-    dom.btnInteract.classList.toggle('stairs-mode', st === 'stairsUp' || st === 'stairsDown');
-  }
   const scopeTxt = G.scope ? t(settings.lang, 'btn.scopeOff') : t(settings.lang, 'btn.scope');
   if (dom.scopeBtnLabel.textContent !== scopeTxt) dom.scopeBtnLabel.textContent = scopeTxt;
   dom.btnScope.classList.toggle('on', G.scope);
+  dom.btnScope.classList.toggle('pulse', G.scopeHintT > 0);
+  dom.controls.classList.toggle('scoped', G.scope);
   updateSuctionButton();
 
-  // center prompt (object name only — instrument-style, no sentences)
-  let mode = null, text = '', icon = '🔎';
-  if (!G.hidden) {
-    if (G.nearStairs) {
-      mode = 'stairs';
-      icon = '🪜';
-      text = `${t(settings.lang, 'btn.stairs')} · ${t(settings.lang, G.floor === 1 ? 'btn.stairsUp' : 'btn.stairsDown')}`;
-    } else if (G.furnFirst && G.targetFurn) {
-      mode = 'furn';
-      const hiding = G.targetFurn.hide && G.targetFurn.investigated;
-      icon = hiding ? '🫥' : '🔎';
-      text = furnName(settings.lang, G.targetFurn);
-    } else if (G.targetSpot) {
-      mode = 'spot';
-      const hiding = G.targetSpot.hide && G.targetSpot.investigated;
-      icon = hiding ? '🫥' : '🔎';
-      text = spotName(settings.lang, G.targetSpot);
-    }
-  }
-  if (mode !== promptCache.mode || text !== promptCache.text || icon !== promptCache.icon) {
+  // center prompt: only the stairs crossing (the Search button was removed)
+  const mode = G.nearStairs ? 'stairs' : null;
+  const text = G.nearStairs ? `${t(settings.lang, 'btn.stairs')} · ${t(settings.lang, G.floor === 1 ? 'btn.stairsUp' : 'btn.stairsDown')}` : '';
+  const icon = '🪜';
+  if (mode !== promptCache.mode || text !== promptCache.text) {
     promptCache = { mode, text, icon };
     if (!mode) dom.prompt.hidden = true;
     else {
       dom.prompt.hidden = false;
       dom.promptIcon.textContent = icon;
       dom.promptText.textContent = text;
-      dom.prompt.classList.toggle('stairs', mode === 'stairs');
+      dom.prompt.classList.add('stairs');
     }
   }
 }
@@ -407,6 +429,12 @@ function startGame() {
 
   G.elapsed = 0;
   G.hourIndex = 1;
+  G.quota = null;
+  G.quotaFail = null;
+  G.quotaUrgent = false;
+  G.scopeHintT = 0;
+  G.onStairsTile = false;
+  G.stairCooldown = 0;
   G.hints = HINTS_PER_HOUR;
   G.captured = 0;
   G.investigated = 0;
@@ -473,8 +501,9 @@ function startGame() {
   G.hasTarget = false;
   G.ghostScreen = null;
   lastClockStr = '';
-  promptCache = { mode: 'init', text: '', icon: '' };
-  btnCache = 'init';
+  lastQuotaStr = ''; lastQuotaState = '';
+  promptCache = { mode: 'init', text: '' };
+  buildScopeScale();
   joy.x = 0; joy.y = 0; joy.pointer = null;
   dom.joyKnob.style.transform = 'translate(0px, 0px)';
   keys.fwd = keys.back = keys.left = keys.right = keys.turnL = keys.turnR = 0;
@@ -491,6 +520,9 @@ function startGame() {
   dom.hiddenOverlay.classList.remove('show');
   dom.hiddenOverlay.classList.remove('peephole');
   dom.chipHidden.hidden = true;
+  dom.controls.classList.remove('scoped');
+  G.scopeHintT = 0;
+  dom.btnScope.classList.remove('pulse');
   dom.suctionFill.style.setProperty('--g', '0%');
   dom.btnSuction.classList.remove('active');
   dom.lockReticle.classList.add('hidden');
@@ -511,7 +543,6 @@ function startGame() {
   updateClock(true);
   updateButtonAndPrompt();
   showScreen('playing');
-  if (G.starterIdx !== null) setScope(true);
   updatePointerMode();
   audio.playBgm('bgm-house', 0.42);
 
@@ -685,6 +716,9 @@ function prepareFirstGhost() {
 }
 
 function autoRevealNearby() {
+  // v0.7 role split: hidden ghosts only show themselves through the scope.
+  // Peek near a piece of furniture / spot with the scope raised to reveal it.
+  if (!G.scope) return null;
   if (G.hidden || G.cutin || G.ghosts.some(g=>g.state==='emerged'&&g.floor===G.floor&&
       Math.hypot(g.x-G.x,g.y-G.y)<=1.6&&hasLineOfSight(G.floor,G.x,G.y,g.x,g.y))) return null;
   const g=nearbyHiddenGhost();
@@ -701,28 +735,44 @@ function autoRevealNearby() {
   return g;
 }
 
+function showScopeHint() {
+  if (G.scope) return;
+  G.scopeHintT = 1.3;
+  showSignal('◎', 'cyan');
+  audio.beep(0.5, 0.28);
+  dom.btnScope.classList.remove('pulse');
+  void dom.btnScope.offsetWidth;
+  dom.btnScope.classList.add('pulse');
+}
+
 function requestCapture() {
   if (G.screen !== 'playing' || G.paused || G.cutin) return;
+  // v0.7 role split: the naked-eye (gun raised) mode is exploration only.
+  // No lock-on, no suction — point the player to the scope instead.
+  if (!G.scope) { showScopeHint(); return; }
   if (G.autoCaptureIdx !== null && G.suctionLatch) {
     G.autoCaptureIdx=null; G.suctionLatch=false; G.suctionHeld=false; G.gauge=0;
     audio.stopSuction(); return;
   }
-  if (G.hidden) { exitHide(); return; }
   if (!findReadyGhost()) autoRevealNearby();
   const g=findReadyGhost();
-  if (!g) { G.suctionWarn=1.2; if (!G.scope) setScope(true); audio.beep(0.65,0.3); return; }
-  if (!G.scope) setScope(true);
+  if (!g) { G.suctionWarn=1.2; audio.beep(0.65,0.3); return; }
   if (G.lockedGhost!==g) { G.lockedGhost=g; G.gauge=0; G.lockGrace=LOCK_GRACE_SEC; }
   G.autoCaptureIdx=g.idx; G.suctionLatch=true; G.suctionHeld=true;
   audio.lockOn();
 }
 
 function updateSuctionButton() {
-  const ready=!!findReadyGhost();
-  const active=G.suctionHeld && G.autoCaptureIdx!==null;
+  const scoped = G.scope;
+  const ready = scoped && !!findReadyGhost();
+  const active = G.suctionHeld && G.autoCaptureIdx!==null;
   dom.btnSuction.classList.toggle('disabled', !ready && !active);
   dom.btnSuction.classList.toggle('in-range', ready && !active);
   dom.btnSuction.setAttribute('aria-pressed',String(active));
+  // suction button exists only in scope mode; in naked-eye mode the
+  // "scope to catch" guide chip takes its place.
+  dom.btnSuction.hidden = !scoped;
+  if (dom.btnScopeHint) dom.btnScopeHint.hidden = scoped;
   const label=t(settings.lang,active?'hunt.cancel':ready?'hunt.buttonCapture':'btn.suction');
   if (dom.suctionLabel.textContent!==label) dom.suctionLabel.textContent=label;
 }
@@ -733,7 +783,27 @@ function syncHuntUI() {
   const guide=G.guide;
   let state='search',title=t(settings.lang,'hunt.find'),detail=t(settings.lang,'hunt.searchHelp'),range='—';
   let arrow=guide?.rot || 0;
-  if (G.hidden) { state='hidden'; title=t(settings.lang,'btn.exit'); detail=t(settings.lang,'hunt.exitHelp'); }
+  if (!G.scope) {
+    // Naked-eye exploration: cues only (no exact range, no capture readout).
+    if (ready) {
+      state='scopeNeeded';
+      title=t(settings.lang,'hunt.nakedReady');
+      detail=t(settings.lang,'hunt.nakedHelp');
+      arrow=angleDiff(G.angle,Math.atan2(ready.y-G.y,ready.x-G.x));
+    } else if (g && g.state!=='captured' && g.floor===G.floor) {
+      const a=ghostAnchor(g);
+      if (g.state==='hidden') {
+        state='signal'; title=t(settings.lang,'hunt.signal');
+        detail=t(settings.lang,'hunt.nakedSignalHelp',{place:a.furn?furnName(settings.lang,a.furn):spotName(settings.lang,a.spot)});
+      } else {
+        state='approach'; title=t(settings.lang,'hunt.approach'); detail=t(settings.lang,'hunt.nakedMove');
+      }
+    } else if (G.ghosts.some(g=>g.floor!==G.floor && (g.state==='hidden'||g.state==='emerged'))) {
+      state='search'; title=t(settings.lang,'hunt.stairs'); detail=t(settings.lang,'hunt.stairsHelp');
+      range=(G.floor===1?'2F':'1F');
+      arrow=angleDiff(G.angle,Math.atan2(STAIR_ARRIVAL.y-G.y,STAIR_ARRIVAL.x-G.x));
+    }
+  } else if (G.hidden) { state='hidden'; title=t(settings.lang,'btn.exit'); detail=t(settings.lang,'hunt.exitHelp'); }
   else if (ready) {
     const first=ready.starter && G.captured===0;
     const d=Math.hypot(ready.x-G.x,ready.y-G.y);
@@ -807,61 +877,6 @@ function revealGhost(g) {
   g.revealGrace=3;
 }
 
-function interactFurniture(f) {
-  if (!f.investigated) {
-    f.investigated = true;
-    audio.interact('open');
-    G.shake = Math.max(G.shake, 0.18);
-    const g = f.ghostId !== null ? G.ghosts[f.ghostId] : null;
-    if (g && g.state === 'hidden') {
-      revealGhost(g);
-      showSignal('👻', 'violet');
-      flash('gold');
-      audio.play('creak', { vol: 0.6, rate: 1.12 });
-      G.shake = Math.max(G.shake, 0.4);
-      if (G.scope) dom.scopeTarget.textContent = ghostName(settings.lang, g);
-    } else {
-      showSignal('✦', 'cyan');
-    }
-  } else if (f.hide) {
-    enterHide(f, 'furn');
-  } else {
-    showSignal('✦', 'cyan');
-  }
-}
-
-function doInteract() {
-  if (G.screen !== 'playing' || G.paused || G.cutin) return;
-  if (G.hidden) { exitHide(); return; }
-  if (G.nearStairs) { changeFloor(); return; }
-  if (G.furnFirst && G.targetFurn) { interactFurniture(G.targetFurn); return; }
-  const s = G.targetSpot;
-  if (!s) return;
-  if (!s.investigated) {
-    s.investigated = true;
-    G.investigated++;
-    audio.interact('open');
-    updateHud();
-    bumpChip(dom.chipSpot);
-    G.shake = Math.max(G.shake, 0.18);
-    const g = s.ghostId !== null ? G.ghosts[s.ghostId] : null;
-    if (g && g.state === 'hidden') {
-      revealGhost(g);
-      showSignal('👻', 'violet');
-      flash('gold');
-      audio.play('creak', { vol: 0.55, rate: 1.18 });
-      G.shake = Math.max(G.shake, 0.35);
-      if (G.scope) dom.scopeTarget.textContent = ghostName(settings.lang, g);
-    } else {
-      showSignal('✦', 'cyan');
-    }
-  } else if (s.hide) {
-    enterHide(s, 'spot');
-  } else {
-    showSignal('✦', 'cyan');
-  }
-}
-
 function enterHide(target, kind = 'spot') {
   G.hidden = true;
   G.hideKind = kind;
@@ -876,7 +891,6 @@ function enterHide(target, kind = 'spot') {
   dom.chipHidden.hidden = false;
   showSignal('🫥', 'green');
   audio.interact('cloth');
-  btnCache = 'init';
 }
 
 function exitHide() {
@@ -889,7 +903,6 @@ function exitHide() {
   dom.chipHidden.hidden = true;
   showSignal('✦', 'cyan');
   audio.interact('cloth');
-  btnCache = 'init';
 }
 
 function changeFloor() {
@@ -929,7 +942,6 @@ function setScope(on) {
   }
   dom.lockReticle.classList.add('hidden');
   dom.lockReticle.classList.remove('ready', 'sucking', 'warn', 'approach');
-  btnCache = 'init';
   updateButtonAndPrompt();
   if (on) audio.scopeOn(); else audio.scopeOff();
   try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) { /* ignore */ }
@@ -1247,8 +1259,25 @@ function buildReleaseFx() {
   }
 }
 
-function triggerTimeout() {
+/** Evaluate the hourly quotas at game hour `h`. Returns true when the run ended. */
+function applyQuotaCheck(h) {
+  if (G.screen !== 'playing') return false;
+  const qs = evaluateQuotas(h, G.captured);
+  G.quota = qs;
+  if (qs.failed) { updateClock(true); updateQuotaHud(); triggerRelease(qs.failed); return true; }
+  if (h >= 4) {
+    updateClock(true);
+    if (G.captured >= TOTAL_GHOSTS) clearGame();
+    return true;
+  }
+  updateQuotaHud();
+  return false;
+}
+
+/** Release (defeat) — quota missed at 02:00 / 03:00 / 04:00. */
+function triggerRelease(fail) {
   if (G.screen !== 'playing') return;
+  G.quotaFail = fail || { hour: 4, need: TOTAL_GHOSTS, captured: G.captured, short: Math.max(0, TOTAL_GHOSTS - G.captured), key: 'quota.h3' };
   G.screen = 'gameover';
   G.paused = false;
   G.scope = false;
@@ -1263,14 +1292,29 @@ function triggerTimeout() {
   audio.stopBgm(0.4);
   audio.release();
   for (const g of G.ghosts) if (g.state === 'captured') g.state = 'released';
+  const f = G.quotaFail;
+  const timeTxt = `${pad2(f.hour)}:00`;
+  const label = t(settings.lang, f.key || 'quota.h3');
+  dom.goEyebrow.textContent = t(settings.lang, 'gameover.quotaEyebrow', { time: timeTxt });
+  dom.goTitle.textContent = t(settings.lang, 'gameover.quotaTitle');
+  dom.goSub.textContent = t(settings.lang, 'gameover.quotaSub', { label, need: f.need, got: f.captured, short: f.short });
+  if (dom.goQuotaMain) dom.goQuotaMain.textContent = t(settings.lang, 'gameover.quotaMain', { label, need: f.need, got: f.captured });
+  if (dom.goQuotaShort) dom.goQuotaShort.textContent = t(settings.lang, 'gameover.quotaShort', { short: f.short });
   dom.goCaptured.textContent = `${G.captured} / ${TOTAL_GHOSTS}`;
   dom.goSpots.textContent = `${G.investigated} / ${TOTAL_SPOTS}`;
   dom.goFloor.textContent = `${G.maxFloor}F`;
-  dom.goTime.textContent = '04:00';
+  dom.goTime.textContent = timeTxt;
   buildCodexList(dom.goCodexList, G.codex, true);
   buildReleaseFx();
   showScreen('gameover');
   updatePointerMode();
+}
+
+/** Legacy alias kept for older callers/debug paths. */
+function triggerTimeout() {
+  const h = currentGameHour();
+  const qs = evaluateQuotas(h >= 4 ? 4 : h, G.captured);
+  triggerRelease(qs.failed || { hour: 4, need: TOTAL_GHOSTS, captured: G.captured, short: TOTAL_GHOSTS - G.captured, key: 'quota.h3' });
 }
 
 function clearGame() {
@@ -1301,16 +1345,12 @@ function clearGame() {
 function update(dt, now) {
   G.timeSec += dt;
 
-  // ---- clock ----
+  // ---- clock + hourly quota deadlines (v0.7) ----
   const starter=G.starterIdx!==null?G.ghosts[G.starterIdx]:null;
   const intro=starter?.state==='emerged' && G.captured===0 && starter.floor===G.floor && Math.hypot(starter.x-G.x,starter.y-G.y)<2.0;
   if (!intro) G.elapsed += dt * (G.debugTimeScale || 1);
   const h = currentGameHour();
-  if (h >= 4 && G.captured < TOTAL_GHOSTS) {
-    updateClock(true);
-    triggerTimeout();
-    return;
-  }
+  if (applyQuotaCheck(h)) return;
   const hi = Math.min(3, Math.floor(h));
   if (hi > G.hourIndex) {
     G.hourIndex = hi;
@@ -1322,6 +1362,8 @@ function update(dt, now) {
     updateHud();
   }
   updateClock();
+  updateQuotaHud();
+  G.scopeHintT = Math.max(0, G.scopeHintT - dt);
 
   // ---- flashlight flicker ----
   const tsec = G.timeSec;
@@ -1372,6 +1414,21 @@ function update(dt, now) {
   const bobTarget = moving ? Math.sin(G.stepPhase * TAU) * 0.9 : 0;
   G.bob = lerp(G.bob, bobTarget, Math.min(1, dt * 10));
   G.moveAmt = lerp(G.moveAmt, moving ? 1 : 0, Math.min(1, dt * 7));
+
+  // ---- stairs: walk deep onto the staircase to change floor (no Search button) ----
+  // Only the far half (y < 2.0) triggers, so the lower steps can still be stood on
+  // to peek at the nearby hallway spots with the scope.
+  const onStairsTile = isStairsTile(G.floor, Math.floor(G.x), Math.floor(G.y));
+  const deepStairs = onStairsTile && G.y < 2.0;
+  G.stairCooldown = Math.max(0, G.stairCooldown - dt);
+  if (deepStairs && !G.onStairsTile && G.stairCooldown <= 0 && !G.hidden) {
+    changeFloor();
+    G.stairCooldown = 1.0;
+    G.onStairsTile = false;
+    showSignal('🪜', 'gold');
+  } else if (!deepStairs) {
+    G.onStairsTile = false;
+  }
 
   // ---- area ----
   const area = areaAt(G.floor, G.x, G.y);
@@ -1974,7 +2031,9 @@ function drawMarkers(now) {
     const d = R * 0.46;
     ctx.fillStyle = `rgba(255, 240, 200, ${Math.min(1, a + 0.18).toFixed(3)})`;
     ctx.beginPath(); ctx.moveTo(cx, cy - d); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - d, cy); ctx.closePath(); ctx.fill();
-    const txt = `${t(settings.lang,'hunt.marker')} ${m.d.toFixed(1)}m`;
+    const txt = G.scope
+      ? `${t(settings.lang,'hunt.marker')} ${m.d.toFixed(1)}m`
+      : t(settings.lang,'hunt.nakedMarker');
     ctx.font = '700 10px ui-monospace, Menlo, Consolas, monospace';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const tw = ctx.measureText(txt).width + 10;
@@ -2048,7 +2107,7 @@ function buildSprites(now, pose) {
         const blinkPhase = (tsec + g.blinkOffset) % g.blinkPeriod;
         const glitchPhase = (tsec + g.glitchOffset) % g.glitchPeriod;
         if (agonizing) frame = 'agony';
-        else if (glitchPhase < 0.30) { frame = 'agony'; } // disturbing expression, no extra screen flash
+        else if (glitchPhase < 0.30) { frame = ensureGhostFrame(g, 'idle').horror ? 'blink' : 'agony'; } // painted WebPs flicker/dim eyes instead of tearing
         else if (blinkPhase < 0.13) frame = 'blink';
       } else if (!inScope && inView) {
         const blinkPhase = (tsec + g.blinkOffset) % (g.blinkPeriod * 1.7);
@@ -2057,8 +2116,11 @@ function buildSprites(now, pose) {
     }
     const sp = ensureScopeFrame(g, frame);
     let h = g.height * (0.3 + 0.7 * grow);
-    let bright = inScope ? 1.04 + 0.055 * pulse : 0.93 + 0.06 * pulse;
-    let alpha = inScope ? (0.95 + 0.05 * grow) * Math.min(1, grow * 2) : (0.9 + 0.08 * Math.sin(tsec * 3.3 + g.glowPhase)) * grow;
+    // v0.7 role split: in the scope the painted horror ghost is crisp and
+    // vivid; with the naked eye (gun raised) it is only a dim, wavering
+    // presence — a shadow that hints something is there.
+    let bright = inScope ? 0.97 + 0.05 * pulse : 0.68 + 0.07 * pulse;
+    let alpha = inScope ? (0.95 + 0.05 * grow) * Math.min(1, grow * 2) : (0.30 + 0.10 * Math.sin(tsec * 2.7 + g.glowPhase)) * grow;
     let jx = Math.sin(tsec*1.63+g.bobPhase)*.012 + Math.sin(tsec*4.4+g.glowPhase)*.006, jy = Math.sin(tsec*2.12+g.bobPhase)*.009;
     // ---- target highlight: locked ghost glows and pulses so it is unmistakable
     if (locked) {
@@ -2149,7 +2211,7 @@ function buildSprites(now, pose) {
       height: h,
       alpha,
       brightness: bright,
-      fogAmt: inScope ? 0.01 : 0.28,
+      fogAmt: inScope ? 0.01 : 0.34,
       jx, jy, ghostIdx: g.idx, spectral: true,
     });
   }
@@ -2332,7 +2394,7 @@ function syncDynamicDom(now) {
     dom.targetGuide.classList.add('hidden');
   }
 
-  if (!G.scope) return;
+  if (!G.scope) { G.scopeMeterInfo = null; return; }
 
   // cold-air & lock state classes on the scope overlay
   dom.scopeOverlay.classList.toggle('locked', !!G.lockedGhost);
@@ -2362,6 +2424,29 @@ function syncDynamicDom(now) {
     dom.sensorDist.textContent = '--.-m';
     G.bearingRot = 0;
     G.hasTarget = false;
+  }
+  // --- v0.7: scope distance meter + direction arrow + perspective scale ---
+  {
+    const dg = G.lockedGhost;
+    let distM = null, rot = 0;
+    if (dg) {
+      distM = Math.hypot(dg.x - G.x, dg.y - G.y);
+      rot = angleDiff(G.angle, Math.atan2(dg.y - G.y, dg.x - G.x));
+    } else if (G.guide) {
+      distM = G.guide.dist;
+      rot = G.guide.rot;
+    }
+    const maxD = G.diff.lockRange;
+    const p = distM === null ? 0 : clamp(distM / maxD, 0, 1);
+    if (dom.smArrow) dom.smArrow.style.setProperty('--rot', `${(rot * 180 / Math.PI).toFixed(1)}deg`);
+    const dtxt = distM === null ? '--.-m' : `${distM.toFixed(2)}m`;
+    if (dom.smDist && dom.smDist.textContent !== dtxt) dom.smDist.textContent = dtxt;
+    if (dom.smMarker) dom.smMarker.style.setProperty('--p', `${(p * 100).toFixed(1)}%`);
+    if (dom.scopeMeter) {
+      dom.scopeMeter.classList.toggle('locked', !!dg);
+      dom.scopeMeter.classList.toggle('in-range', distM !== null && distM <= ABSORB_RANGE + 1e-6);
+    }
+    G.scopeMeterInfo = { dist: distM, distTxt: dtxt, pct: +(p * 100).toFixed(1), rot: +rot.toFixed(3), maxD, locked: !!dg };
   }
   // analog needle gauge swings with the EMF / aura level
   if (dom.scopeNeedle) {
@@ -2564,7 +2649,6 @@ function applyLanguage() {
   updateHud();
   refreshSetupUi();
   promptCache = { mode: 'init', text: '', icon: '' };
-  btnCache = 'init';
   if (G.areaId) {
     const area = AREAS[G.areaId];
     if (area) {
@@ -2704,7 +2788,7 @@ function bindUi() {
 
   // In-game buttons
   dom.btnScope.addEventListener('click', (e) => { e.preventDefault(); toggleScope(); });
-  dom.btnInteract.addEventListener('click', (e) => { e.preventDefault(); doInteract(); });
+  dom.btnScopeHint.addEventListener('click', (e) => { e.preventDefault(); if (G.screen === 'playing' && !G.paused && !G.cutin) setScope(true); });
   dom.btnHint.addEventListener('click', (e) => { e.preventDefault(); useHint(); });
 
   // A tap starts real timed absorption; tapping again cancels.
@@ -2797,7 +2881,7 @@ function bindUi() {
         case 'ArrowRight': keys.turnR = 1; break;
         case 'ShiftLeft': case 'ShiftRight': keys.shift = true; break;
         case 'KeyQ': if (!e.repeat) toggleScope(); break;
-        case 'KeyE': if (!e.repeat) doInteract(); break;
+        case 'KeyE': if (!e.repeat) { if (G.scope) requestCapture(); else showScopeHint(); } break;
         case 'KeyH': if (!e.repeat) useHint(); break;
         case 'Space': if (!e.repeat) requestCapture(); break;
         case 'Escape': if (!G.paused) openSettings(); break;
@@ -2876,12 +2960,12 @@ function debugFaceSpot(idx) {
 
 function installDebugApi() {
   window.__midnight50 = {
-    version: '0.6.1',
+    version: '0.7.0',
     spots: SPOTS,
     furniture: FURNITURE,
     areas: AREAS,
     config: {
-      CLOCK_BASE_TOTAL_SECONDS, CLOCK_SPEEDS, DIFFICULTIES, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, PLAYER_RADIUS,
+      CLOCK_BASE_TOTAL_SECONDS, CLOCK_SPEEDS, DIFFICULTIES, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, PLAYER_RADIUS, QUOTAS,
       MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE,
       BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE,
       LOCK_ACQ_MULT, LOCK_GRACE_SEC, ABSORB_RANGE,
@@ -2901,6 +2985,13 @@ function installDebugApi() {
         hints: G.hints,
         hourIndex: G.hourIndex,
         captured: G.captured,
+        quota: G.quota ? { next: G.quota.next ? { ...G.quota.next } : null, cleared: G.quota.cleared.slice(), failed: G.quota.failed ? { ...G.quota.failed } : null } : null,
+        quotaFail: G.quotaFail ? { ...G.quotaFail } : null,
+        quotaText: dom.quotaText ? dom.quotaText.textContent : null,
+        quotaState: dom.quotaBadge ? dom.quotaBadge.dataset.state : null,
+        scopeMeter: G.scopeMeterInfo ? { ...G.scopeMeterInfo } : null,
+        scopeHintT: +G.scopeHintT.toFixed(2),
+        sprites: ghostSpriteStatus(),
         investigated: G.investigated,
         floor: G.floor,
         maxFloor: G.maxFloor,
@@ -2914,6 +3005,8 @@ function installDebugApi() {
         targetFurn: G.targetFurn ? G.targetFurn.id : null,
         furnFirst: G.furnFirst,
         nearStairs: G.nearStairs,
+        onStairsTile: G.onStairsTile,
+        stairCooldown: +G.stairCooldown.toFixed(2),
         gauge: G.gauge,
         lockedGhost: G.lockedGhost ? G.lockedGhost.idx : null,
         suctionHeld: G.suctionHeld,
@@ -3011,6 +3104,33 @@ function installDebugApi() {
         return false;
       },
       worldCheck() { return validateWorld(SPOTS); },
+      /** Stand on a valid, unobstructed spot within reveal range of a ghost's
+       *  hiding anchor (spot or furniture edge) and face it — also inside furniture. */
+      standNearAnchor(ghostIdx, maxD = 1.1) {
+        const g = G.ghosts[ghostIdx];
+        if (!g) return false;
+        const a = ghostAnchor(g);
+        const rad = a.furn ? a.furn.r : 0;
+        for (const dd of [0.9, 1.0, 1.05, 1.1, 0.8, 1.15, 1.2, 0.7, 0.6, 0.5]) {
+          if (dd > maxD) continue;
+          for (let k = 0; k < 64; k++) {
+            const ang = (k / 64) * TAU + 0.05;
+            const x = a.x + Math.cos(ang) * (dd + rad), y = a.y + Math.sin(ang) * (dd + rad);
+            if (!canStand(a.floor, x, y, PLAYER_RADIUS)) continue;
+            // never stand where the staircase would trigger (deep half: y < 2.0)
+            if (isStairsTile(a.floor, Math.floor(x), Math.floor(y)) && y < 2.05) continue;
+            if (!hasLineOfSight(a.floor, x, y, a.x, a.y)) continue;
+            G.floor = a.floor; G.x = x; G.y = y; G.angle = Math.atan2(a.y - y, a.x - x);
+            G.hidden = false; G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
+            dom.hiddenOverlay.classList.remove('show');
+            dom.hiddenOverlay.classList.remove('peephole');
+            dom.chipHidden.hidden = true;
+            G.areaId = null;
+            return { x, y, angle: G.angle, floor: a.floor, dd };
+          }
+        }
+        return false;
+      },
       canStand(floor, x, y, r) { return canStand(floor, x, y, r === undefined ? PLAYER_RADIUS : r); },
       wallDistance(floor, x, y) { return wallDistance(floor, x, y); },
       furnClearance(floor, x, y) { return furnitureClearance(floor, x, y); },
@@ -3046,16 +3166,42 @@ function installDebugApi() {
           G.hints = Math.min(MAX_HINTS, G.hints + HINTS_PER_HOUR);
         }
         updateClock(true);
-        if (h >= 4 && G.captured < TOTAL_GHOSTS) triggerTimeout();
+        applyQuotaCheck(h);
         return null;
       },
+      /** Mark `n` ghosts as captured without cut-ins (quota rule tests). */
+      simulateCaptured(n) {
+        if (G.screen !== 'playing') return false;
+        n = clamp(Math.floor(n), 0, TOTAL_GHOSTS);
+        // replay from a clean slate so exactly n ghosts count as captured
+        for (const g of G.ghosts) g.state = g.state === 'released' ? 'released' : 'hidden';
+        G.codex = [];
+        G.captured = 0;
+        let done = 0;
+        for (const g of G.ghosts) {
+          if (done >= n) break;
+          g.state = 'captured';
+          G.codex.push(makeCodexEntry(g));
+          done++;
+        }
+        G.captured = done;
+        updateHud();
+        if (G.captured >= TOTAL_GHOSTS) clearGame();
+        return G.captured;
+      },
+      /** Pure quota evaluation for rule tests. */
+      quotaEval(hourFloat, captured) { return evaluateQuotas(hourFloat, captured); },
+      ghostSprites() { return ghostSpriteStatus(); },
       setTimeScale(v) { G.debugTimeScale = v; },
+      setQuality(q) { if (renderer) renderer.setQuality(q); return renderer ? renderer.quality : null; },
       pause(b) { G.paused = !!b; },
       freezeGhosts(b) { G.debugFreezeGhosts = !!b; },
       hideFurniture(b) { G.debugHideFurniture = !!b; },
       grantHints(n) { G.hints = clamp(n, 0, MAX_HINTS); updateHud(); },
       setSuction(on) { G.suctionKey = !!on; },
       dismissCutin() { closeCutin(); },
+      /** Stretch the current SEALED! cut-in deadline (for screenshots/tests). */
+      holdCutin(ms = 8000) { if (G.cutin) G.cutin.until = Math.max(G.cutin.until, performance.now() + ms); return !!G.cutin; },
       captureNow(idx) {
         const g = G.ghosts[idx];
         if (!g || g.state === 'captured' || g.state === 'released') return false;
@@ -3080,7 +3226,7 @@ function installDebugApi() {
 }
 
 /* -------------------------------- INIT -------------------------------- */
-function init() {
+async function init() {
   cacheDom();
   loadSettings();
   audio = new AudioEngine('audio/');
@@ -3100,8 +3246,11 @@ function init() {
   refreshSetupUi();
   updatePointerMode();
 
-  dom.numSpotTotal.textContent = String(TOTAL_SPOTS);
   showScreen('title');
+
+  // v0.7: decode the 7 painted horror ghost WebPs once (procedural fallback
+  // remains active if any file cannot be loaded).
+  try { await preloadGhostSprites(); } catch (e) { console.warn('[midnight50] ghost sprite preload', e); }
 
   installDebugApi();
   window.addEventListener('error', (e) => { console.warn('[midnight50] window error', e.message); });

@@ -258,6 +258,49 @@ export function ensureScopeFrame(g, frame) {
   if (base.scopeFrame) return base.scopeFrame;
   const { w, h, data, emit } = base;
   const out = new Uint8ClampedArray(data.length);
+  if (base.horror) {
+    // Painted horror WebP: keep the translucent smoke edges, push the figure
+    // forward against the spectral scene and add the thin cyan contour.
+    const alphaAt = (x,y) => x>=0 && x<w && y>=0 && y<h ? data[(y*w+x)*4+3] : 0;
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+      const i=(y*w+x)*4, a=data[i+3];
+      if (a<4) {
+        const around=Math.max(alphaAt(x-2,y),alphaAt(x+2,y),alphaAt(x,y-2),alphaAt(x,y+2));
+        if (around>150) { out[i]=98;out[i+1]=142;out[i+2]=151;out[i+3]=Math.min(105,(around-a)*.34); }
+        continue;
+      }
+      for (let c=0;c<3;c++) {
+        const v=data[i+c]/255;
+        out[i+c]=Math.min(252, 5+247*Math.pow(v,.99));
+      }
+      // push the figure solid so the painted horror ghost reads crisp in the scope
+      out[i+3]=Math.min(255, Math.round(a < 24 ? 20 + a*1.25 : Math.max(236, a*1.15 + 110)));
+    }
+    // The raycaster draws sprites into a low-res pixel buffer (~220x470). A 2x
+    // box-filtered scope frame avoids fine-detail aliasing (pepper noise) so the
+    // painted ghost stays clean and crisp on screen.
+    const W2 = Math.max(1, Math.ceil(w / 2)), H2 = Math.max(1, Math.ceil(h / 2));
+    const small = new Uint8ClampedArray(W2 * H2 * 4);
+    const emit2 = new Uint8Array(W2 * H2);
+    for (let y2 = 0; y2 < H2; y2++) for (let x2 = 0; x2 < W2; x2++) {
+      let sr = 0, sg = 0, sb = 0, sa = 0, se = 0, n = 0;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+        const x = x2 * 2 + dx, y = y2 * 2 + dy;
+        if (x >= w || y >= h) continue;
+        const i = (y * w + x) * 4, a = out[i + 3];
+        sr += out[i] * a; sg += out[i + 1] * a; sb += out[i + 2] * a; sa += a;
+        se += emit ? emit[y * w + x] : 0; n++;
+      }
+      const o = (y2 * W2 + x2) * 4;
+      if (sa > 0) {
+        small[o] = Math.round(sr / sa); small[o + 1] = Math.round(sg / sa); small[o + 2] = Math.round(sb / sa);
+        small[o + 3] = Math.round(sa / Math.max(1, n));
+      }
+      emit2[y2 * W2 + x2] = Math.round(se / Math.max(1, n));
+    }
+    base.scopeFrame={ w:W2,h:H2,data:small,emit:emit2,smooth:true };
+    return base.scopeFrame;
+  }
   const alphaAt = (x,y) => x>=0 && x<w && y>=0 && y<h ? data[(y*w+x)*4+3] : 0;
   for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
     const i=(y*w+x)*4, a=data[i+3];
@@ -275,6 +318,112 @@ export function ensureScopeFrame(g, frame) {
   }
   base.scopeFrame={ w,h,data:out,emit,smooth:true };
   return base.scopeFrame;
+}
+
+/* --------------------- PAINTED HORROR SPRITE IMAGES --------------------- */
+// One transparent WebP per archetype (assets/ghosts/<bodyType>.webp). The
+// files are loaded once; each individual ghost still gets its own cached
+// sprite buffer (palette tint, optional mirror, blink / agony frames) so the
+// raycaster (fog, spectral scope lift, suction warp) and codex keep working
+// unchanged. Until the images are ready — or if loading fails — the
+// procedural painter above remains the safe fallback.
+export const GHOST_SPRITE_FILES = {
+  wispy: 'assets/ghosts/wispy.webp',
+  hooded: 'assets/ghosts/hooded.webp',
+  blob: 'assets/ghosts/blob.webp',
+  cracked: 'assets/ghosts/cracked.webp',
+  doll: 'assets/ghosts/doll.webp',
+  beast: 'assets/ghosts/beast.webp',
+  orb: 'assets/ghosts/orb.webp',
+};
+const HORROR_IMG = {};
+let horrorPreload = null;
+
+function ghostAssetUrl(rel) {
+  try { return new URL('../' + rel, import.meta.url).href; } catch (e) { return rel; }
+}
+
+/** Which archetype WebPs are decoded and usable right now. */
+export function ghostSpriteStatus() {
+  const out = {};
+  for (const key of Object.keys(GHOST_SPRITE_FILES)) {
+    const b = HORROR_IMG[key];
+    out[key] = !!(b && b.ok) ? { ok: true, w: b.w, h: b.h } : { ok: false };
+  }
+  return out;
+}
+
+export function preloadGhostSprites() {
+  if (horrorPreload) return horrorPreload;
+  const keys = Object.keys(GHOST_SPRITE_FILES);
+  horrorPreload = Promise.all(keys.map((key) => new Promise((resolve) => {
+    if (typeof Image === 'undefined') { HORROR_IMG[key] = { ok: false }; resolve(); return; }
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        if (!w || !h) throw new Error('empty image');
+        const cv = makeCanvas(w, h);
+        const cx = cv.getContext('2d', { willReadFrequently: true });
+        cx.drawImage(img, 0, 0);
+        HORROR_IMG[key] = { ok: true, w, h, data: cx.getImageData(0, 0, w, h).data };
+      } catch (e) {
+        HORROR_IMG[key] = { ok: false, error: String(e) };
+      }
+      resolve();
+    };
+    img.onerror = () => { HORROR_IMG[key] = { ok: false, error: 'load error' }; resolve(); };
+    img.src = ghostAssetUrl(GHOST_SPRITE_FILES[key]);
+  }))).then(() => ghostSpriteStatus());
+  return horrorPreload;
+}
+
+function makeHorrorSprite(g, frame, base) {
+  const W = base.w, H = base.h, src = base.data;
+  const out = new Uint8ClampedArray(W * H * 4);
+  const emit = new Uint8Array(W * H);
+  const pal = PALETTES[(g.palIdx || 0) % PALETTES.length];
+  const hb = mulberry32(((g.seed >>> 0) ^ 0x6d2b79f5) >>> 0);
+  // per-individual colour grade derived from its horror palette
+  const mist = pal.mist, mean = (mist[0] + mist[1] + mist[2]) / 3 || 1;
+  const tr = 1 + (mist[0] / mean - 1) * 0.26;
+  const tg = 1 + (mist[1] / mean - 1) * 0.26;
+  const tb = 1 + (mist[2] / mean - 1) * 0.26;
+  const bright = 0.94 + hb() * 0.16;
+  const mirror = ((g.variant || 0) & 1) === 1 && g.bodyType !== 'orb';
+  const agony = frame === 'agony';
+  const blink = frame === 'blink';
+  const phase = (g.seed % 997) * 0.013;
+  for (let y = 0; y < H; y++) {
+    // agony: subtle horizontal tearing / wobble on top of the true image
+    const rowShift = agony ? Math.round(1.3 * Math.sin(y * 0.115 + phase) + 2.2 * Math.sin(y * 0.031 + phase * 2.3)) : 0;
+    for (let x = 0; x < W; x++) {
+      let sx = mirror ? W - 1 - x : x;
+      if (rowShift) { sx += rowShift; if (sx < 0) sx = 0; else if (sx >= W) sx = W - 1; }
+      const i = (y * W + sx) * 4;
+      const a = src[i + 3];
+      if (a === 0) continue;
+      const r = src[i], gg = src[i + 1], b = src[i + 2];
+      const lum = 0.299 * r + 0.587 * gg + 0.114 * b;
+      // emissive channel: only the hottest glints + blood-red eye pinpoints
+      let e = 0;
+      if (lum > 196) e = Math.min(1, (lum - 196) / 55);
+      if (r > 118 && r > gg * 1.45 && r > b * 1.45) e = Math.max(e, Math.min(1, (r - 108) / 100));
+      if (e < 0.1) e = 0;
+      let nr = r * tr * bright, ng = gg * tg * bright, nb = b * tb * bright;
+      if (agony) { nr *= 1.07; ng *= 0.9; nb *= 0.93; e = Math.min(1, e * 1.22); }
+      if (blink && e > 0.35) { nr *= 0.2; ng *= 0.2; nb *= 0.2; e = 0; }
+      else if (blink) { nr *= 0.92; ng *= 0.92; nb *= 0.92; }
+      const o = (y * W + x) * 4;
+      out[o] = nr > 255 ? 255 : nr;
+      out[o + 1] = ng > 255 ? 255 : ng;
+      out[o + 2] = nb > 255 ? 255 : nb;
+      out[o + 3] = a;
+      if (e > 0) emit[y * W + x] = Math.round(e * 255);
+    }
+  }
+  return { w: W, h: H, data: out, emit, smooth: true, horror: true };
 }
 
 function eyeLayout(n, rx, ry) {
@@ -1344,6 +1493,14 @@ function drawOrb(ink, spec) {
 /* --------------------------- MAIN SPRITE ENTRY --------------------------- */
 
 export function makeGhostSprite(g, frame = 'idle') {
+  const base = HORROR_IMG[g.bodyType];
+  if (base && base.ok) {
+    try { return makeHorrorSprite(g, frame, base); } catch (e) { /* fall back to procedural */ }
+  }
+  return makeProceduralGhostSprite(g, frame);
+}
+
+function makeProceduralGhostSprite(g, frame = 'idle') {
   const dims = SPRITE_DIMS[g.bodyType] || SPRITE_DIMS.wispy;
   const W = dims[0], H = dims[1];
   const cv = makeCanvas(W, H);

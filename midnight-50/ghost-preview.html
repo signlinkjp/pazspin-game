@@ -7,13 +7,14 @@
 *{box-sizing:border-box}body{margin:0;background:#080a0d;color:#e1e8e8;font:15px system-ui,sans-serif;min-height:100vh}main{max-width:1080px;margin:auto;padding:28px 16px 50px}header{display:flex;align-items:start;justify-content:space-between;gap:16px;flex-wrap:wrap}h1{font:700 clamp(26px,5vw,42px) Georgia,serif;letter-spacing:.04em;margin:0;color:#e8edeb}p{color:#9caeae;line-height:1.55;margin:6px 0 20px}a,button{font:inherit;text-decoration:none;color:#e3efec;background:#141d21;border:1px solid #455d5f;border-radius:9px;padding:10px 14px;cursor:pointer}button[aria-pressed=true]{background:#c4dbd5;color:#111b1a;font-weight:700}nav{display:flex;gap:8px;margin:10px 0 18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:12px}.ghost{background:radial-gradient(ellipse at 50% 42%,#20262b 0,#0c1014 57%,#090b0c 100%);border:1px solid #303c40;border-radius:12px;overflow:hidden;position:relative;display:grid;text-align:center}canvas{width:100%;height:auto;aspect-ratio:1/1;display:block}.label{border-top:1px solid #2a3639;padding:12px;font-weight:700;letter-spacing:.035em;color:#c8d5d2}footer{margin-top:22px;color:#82918f;font-size:13px}
 </style>
 </head>
-<body><main><header><div><h1>MIDNIGHT 50</h1><p>v0.6.1 ゴースト造形プレビュー — ゲーム内と同じ手続き型描画</p></div><a href="./?v=0.6.1">ゲームを開始</a></header><nav aria-label="表示モード"><button id="idle" aria-pressed="true">スコープ内</button><button id="agony" aria-pressed="false">吸引時</button></nav><section id="grid" class="grid" aria-label="7系統のゴースト"></section><footer>サンプル個体です。実際のゲームでは個体ごとに異なる目・口・色・形状が生成されます。</footer></main>
+<body><main><header><div><h1>MIDNIGHT 50</h1><p>v0.7.0 ガチホラー霊 全7系統 — 透過WebPスプライト＋スコープ内ライティング</p></div><a href="./?v=0.7.0">ゲームを開始</a></header><nav aria-label="表示モード"><button id="idle" aria-pressed="true">スコープ内</button><button id="agony" aria-pressed="false">吸引時</button></nav><section id="grid" class="grid" aria-label="7系統のゴースト"></section><footer id="foot">サンプル個体です。系統ごとの透過WebP霊画像に、個体ごとの色調・反転・瞬き・苦悶フレームが乗ります。</footer></main>
 <script type="module">
-import {generateGhosts,ensureScopeFrame,BODY_LABELS} from './js/ghosts.js?v=0.6.1';
+import {generateGhosts,ensureScopeFrame,BODY_LABELS,preloadGhostSprites,ghostSpriteStatus} from './js/ghosts.js?v=0.7.0';
 import {SPOTS} from './js/spots.js';
-import {DIFFICULTIES} from './js/config.js?v=0.4.0';
+import {DIFFICULTIES} from './js/config.js?v=0.7.0';
 const ghosts=generateGhosts(2606,SPOTS,50,DIFFICULTIES.normal);
-const picked=Object.keys(BODY_LABELS).map(type=>ghosts.find(g=>g.bodyType===type)||ghosts[0]);
+const types=Object.keys(BODY_LABELS);
+const picked=types.map(type=>ghosts.find(g=>g.bodyType===type)||ghosts[0]);
 const grid=document.querySelector('#grid'),canvases=[];
 for(let i=0;i<picked.length;i++){
  const card=document.createElement('article');card.className='ghost';
@@ -33,5 +34,10 @@ function render(frame){
   ctx.drawImage(tmp,(360-w)/2,(360-h)/2,w,h);
  }
 }
-document.getElementById('idle').onclick=()=>render('idle');document.getElementById('agony').onclick=()=>render('agony');render('idle');
+document.getElementById('idle').onclick=()=>render('idle');document.getElementById('agony').onclick=()=>render('agony');
+const status=await preloadGhostSprites();
+const loaded=Object.values(status).filter(s=>s.ok).length;
+window.__ghostPreview={ready:true,loaded,total:types.length,status};
+document.getElementById('foot').textContent=`透過WebP読込: ${loaded}/${types.length} 系統 — サンプル個体です。系統ごとの透過WebP霊画像に、個体ごとの色調・反転・瞬き・苦悶フレームが乗ります。`;
+render('idle');
 </script></body></html>
