@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="ja" data-textsize="std">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#05060b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>MIDNIGHT 50 — 1:00→4:00</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div id="app">
+  <!-- ======================= 3D VIEW ======================= -->
+  <canvas id="view" aria-hidden="true"></canvas>
+  <div id="fxVignette" class="fx-vignette"></div>
+  <div id="fxHeart" class="fx-heart"></div>
+  <div id="fxSuction" class="fx-suction"></div>
+  <div id="fxFlash" class="fx-flash"></div>
+  <div id="hiddenOverlay" class="hidden-overlay" aria-hidden="true">
+    <div class="hidden-slit"></div>
+    <div class="hidden-eyes">◖ ◗</div>
+  </div>
+
+  <!-- ======================= HUD ======================= -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-top">
+      <div class="hud-left">
+        <span id="floorBadge" class="floor-badge">1F</span>
+        <span id="areaIcon" class="area-icon">🚪</span>
+        <span id="areaName" class="area-name">1F ホール</span>
+      </div>
+      <div class="hud-clock" id="hudClock" aria-live="off">
+        <span class="clock-moon">☾</span><span id="clockText">01:00</span><span class="clock-ampm">AM</span>
+      </div>
+      <button id="btnPause" class="icon-btn" aria-label="Settings" title="Settings">⚙</button>
+    </div>
+    <div class="hud-chips">
+      <div class="chip chip-ghost" id="chipGhost" title="">
+        <span class="chip-ico">👻</span><span class="chip-num"><b id="numGhost">0</b>/50</span>
+      </div>
+      <div class="chip chip-spot" id="chipSpot" title="">
+        <span class="chip-ico">🔍</span><span class="chip-num"><b id="numSpot">0</b>/<span id="numSpotTotal">216</span></span>
+      </div>
+      <div class="chip chip-hint" id="chipHint" title="">
+        <span class="chip-ico">💡</span><span class="chip-num" id="numHint">3</span>
+      </div>
+      <div class="chip chip-hidden" id="chipHidden" hidden>
+        <span class="chip-ico">🙈</span><span class="chip-num">•••</span>
+      </div>
+    </div>
+
+    <div id="areaBanner" class="area-banner" hidden>
+      <span id="areaBannerIcon">🛁</span><span id="areaBannerText">浴室</span>
+    </div>
+
+    <!-- Hint indicator: icon + floor + room + spot name + direction pulse (no sentences) -->
+    <div id="hintToast" class="hint-toast" hidden>
+      <span class="hint-ico">💡</span>
+      <span id="hintFloor" class="hint-floor">2F</span>
+      <span id="hintRoom" class="hint-room">書斎</span>
+      <span class="hint-dot">·</span>
+      <span id="hintSpot" class="hint-spot">本棚の奥（奥）</span>
+    </div>
+    <div id="hintRadar" class="hint-radar" hidden>
+      <div class="radar-ring"></div>
+      <div id="hintArrow" class="radar-arrow">▲</div>
+    </div>
+
+    <div id="signal" class="signal" aria-hidden="true"></div>
+    <div id="clockFlash" class="clock-flash" aria-hidden="true">02:00</div>
+
+    <div id="prompt" class="prompt" hidden>
+      <span id="promptIcon">🔎</span><span id="promptText">鏡裏</span>
+    </div>
+  </div>
+
+  <!-- ======================= SCOPE OVERLAY (analog spectral finder) ======================= -->
+  <div id="scopeOverlay" class="scope-overlay hidden" aria-hidden="true">
+    <div class="scope-mask"></div>
+    <div class="scope-lens-glass"></div>
+    <div class="scope-bezel">
+      <div class="bezel-ring"></div>
+      <div class="bezel-ticks"></div>
+      <span class="bez-screw s1"></span><span class="bez-screw s2"></span>
+      <span class="bez-screw s3"></span><span class="bez-screw s4"></span>
+      <span class="bezel-label bz-top">CYAN · SPECTRAL · AMBER</span>
+      <span class="bezel-label bz-bottom">SPL-50</span>
+    </div>
+    <div class="scope-scan"></div>
+    <div class="scope-cold" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="scope-reticle">
+      <span class="ret-h ret-l"></span><span class="ret-h ret-r"></span>
+      <span class="ret-v ret-t"></span><span class="ret-v ret-b"></span>
+      <span class="ret-dot"></span>
+      <span class="ret-tick t1"></span><span class="ret-tick t2"></span><span class="ret-tick t3"></span><span class="ret-tick t4"></span>
+    </div>
+    <div class="scope-topline">
+      <span class="scope-tag">SPECTRAL FINDER · SPL-50</span>
+      <span class="scope-rec"><i></i>REC</span>
+    </div>
+    <div class="scope-sensor">
+      <svg viewBox="0 0 100 100" class="sensor-svg">
+        <circle cx="50" cy="50" r="46" class="s-outer"/>
+        <circle cx="50" cy="50" r="30" class="s-mid"/>
+        <circle cx="50" cy="50" r="4" class="s-core"/>
+        <line x1="50" y1="4" x2="50" y2="14" class="s-tick"/>
+        <line x1="50" y1="86" x2="50" y2="96" class="s-tick"/>
+        <line x1="4" y1="50" x2="14" y2="50" class="s-tick"/>
+        <line x1="86" y1="50" x2="96" y2="50" class="s-tick"/>
+        <line x1="27" y1="14" x2="33" y2="22" class="s-tick2"/>
+        <line x1="73" y1="14" x2="67" y2="22" class="s-tick2"/>
+        <line x1="27" y1="86" x2="33" y2="78" class="s-tick2"/>
+        <line x1="73" y1="86" x2="67" y2="78" class="s-tick2"/>
+      </svg>
+      <div id="sensorArrow" class="sensor-arrow">▲</div>
+      <div id="sensorDist" class="sensor-dist">--.-m</div>
+    </div>
+    <div class="scope-left">
+      <div class="scope-label">SPECTRAL OSC · EMF</div>
+      <canvas id="emfCanvas" width="176" height="60"></canvas>
+      <div class="emf-row"><span id="emfBars" class="emf-bars">▁▁▁▁</span><span id="emfLevel" class="emf-level">0.0</span></div>
+      <div class="needle-wrap">
+        <svg class="needle-svg" viewBox="0 0 120 40" preserveAspectRatio="none">
+          <path d="M10 34 A50 50 0 0 1 110 34" class="ng-arc"/>
+          <path d="M22 2 A50 50 0 0 0 10 34" class="ng-red"/>
+          <line x1="60" y1="34" x2="60" y2="26" class="ng-tick"/>
+          <line x1="35" y1="9" x2="40" y2="15" class="ng-tick"/>
+          <line x1="85" y1="9" x2="80" y2="15" class="ng-tick"/>
+          <line x1="17" y1="24" x2="24" y2="26" class="ng-tick"/>
+          <line x1="103" y1="24" x2="96" y2="26" class="ng-tick"/>
+        </svg>
+        <i id="scopeNeedle" class="needle"></i>
+        <span class="needle-label">AURA</span>
+      </div>
+    </div>
+    <div class="scope-right">
+      <div class="scope-label" id="scopeTargetLabel">TARGET</div>
+      <div id="scopeTarget" class="scope-target">— NO SIGNAL —</div>
+      <div id="scopeDist" class="scope-dist">DIST --.-m</div>
+      <div id="scopePrompt" class="scope-prompt">HOLD ABSORB</div>
+    </div>
+    <div id="lockReticle" class="lock-reticle hidden">
+      <div class="lock-corner lc-tl"></div><div class="lock-corner lc-tr"></div>
+      <div class="lock-corner lc-bl"></div><div class="lock-corner lc-br"></div>
+      <div class="lock-name" id="lockName">—</div>
+      <svg class="lock-ring" viewBox="0 0 100 100">
+        <circle cx="50" cy="50" r="42" class="lock-ring-bg"/>
+        <circle id="lockRing" cx="50" cy="50" r="42" class="lock-ring-fg"/>
+      </svg>
+      <div class="lock-pct" id="lockPct">0%</div>
+    </div>
+    <div class="scope-bottom">
+    </div>
+  </div>
+
+  <!-- ======================= TOUCH CONTROLS ======================= -->
+  <div id="controls" class="controls hidden">
+    <div id="joystick" class="joystick" aria-label="Move">
+      <div class="joy-base"></div>
+      <div class="joy-arrows">▲<br/>◀ ▶<br/>▼</div>
+      <div id="joyKnob" class="joy-knob"></div>
+    </div>
+    <div class="action-cluster">
+      <button id="btnHint" class="act-btn act-hint" type="button">
+        <span class="act-ico">💡</span><span class="act-txt" data-i18n="btn.hint">ヒント</span>
+        <span id="hintBadge" class="badge">3</span>
+      </button>
+      <button id="btnScope" class="act-btn act-scope" type="button">
+        <span class="act-ico">◎</span><span class="act-txt" id="scopeBtnLabel" data-i18n="btn.scope">スコープ</span>
+      </button>
+      <button id="btnInteract" class="act-btn act-interact" type="button">
+        <span class="act-ico" id="interactIcon">🔎</span><span class="act-txt" id="interactLabel" data-i18n="btn.search">調べる</span>
+      </button>
+      <button id="btnSuction" class="act-btn act-suction" type="button">
+        <span class="suction-ring"></span>
+        <span class="act-ico">✴</span><span class="act-txt" data-i18n="btn.suction">吸引</span>
+        <span id="suctionFill" class="suction-fill"></span>
+      </button>
+    </div>
+  </div>
+  <div id="pcHint" class="pc-hint hidden">WASD / ↑↓←→ · Shift · Q · E · Space · H</div>
+
+  <!-- ======================= TITLE ======================= -->
+  <section id="screenTitle" class="screen screen-title">
+    <div class="title-sky">
+      <div class="title-moon"></div>
+      <div class="title-fog f1"></div>
+      <div class="title-fog f2"></div>
+      <div class="title-house">
+        <div class="house-roof"></div>
+        <div class="house-body">
+          <span class="win w1"></span><span class="win w2 lit"></span><span class="win w3"></span>
+          <span class="win w4"></span><span class="win w5"></span><span class="win w6 lit red"></span>
+          <span class="house-door"></span>
+        </div>
+      </div>
+      <div class="title-ghosts">
+        <span class="ghost g1"></span><span class="ghost g2"></span><span class="ghost g3"></span>
+      </div>
+    </div>
+
+    <div class="title-content">
+      <div class="title-topline">
+        <span class="brand-chip">T-maks original horror · Web v0.1</span>
+        <label class="lang-mini">
+          <span aria-hidden="true">🌐</span>
+          <select id="titleLang" aria-label="Language"></select>
+        </label>
+      </div>
+
+      <header class="title-head">
+        <div class="title-kicker">1:00 <span class="arrow">→</span> 4:00</div>
+        <h1 class="title-logo" aria-label="MIDNIGHT 50">
+          <span class="logo-mid">MIDNIGHT</span><span class="logo-50">50</span>
+        </h1>
+        <p class="title-sub" data-i18n="title.sub">1:00 → 4:00 悪霊回収ホラー</p>
+        <p class="title-desc" data-i18n="title.desc">二階建て・6部屋・216箇所。午前4時までに、スコープ付きゴーストバスター機で50体のゴーストを封印せよ。</p>
+      </header>
+
+      <div class="title-setup">
+        <div class="setup-block">
+          <div class="setup-label" data-i18n="title.difficulty">難易度</div>
+          <div id="diffSel" class="seg seg-diff" role="group">
+            <button type="button" data-diff="easy"><span data-i18n="diff.easy">EASY</span></button>
+            <button type="button" data-diff="normal"><span data-i18n="diff.normal">NORMAL</span></button>
+            <button type="button" data-diff="hard"><span data-i18n="diff.hard">HARD</span></button>
+            <button type="button" data-diff="nightmare"><span data-i18n="diff.nightmare">NIGHTMARE</span></button>
+          </div>
+        </div>
+        <div class="setup-block">
+          <div class="setup-label"><span data-i18n="title.clock">時計速度</span> <span id="clockNote" class="setup-note"></span></div>
+          <div id="clockSel" class="seg seg-clock" role="group">
+            <button type="button" data-clock="x1"><b data-i18n="clock.x1">×1.0</b><small class="clock-est" data-mult="1.0"></small></button>
+            <button type="button" data-clock="x125"><b data-i18n="clock.x125">×1.25</b><small class="clock-est" data-mult="1.25"></small></button>
+            <button type="button" data-clock="x15"><b data-i18n="clock.x15">×1.5</b><small class="clock-est" data-mult="1.5"></small></button>
+            <button type="button" data-clock="x2"><b data-i18n="clock.x2">×2.0</b><small class="clock-est" data-mult="2.0"></small></button>
+          </div>
+          <p class="clock-note" data-i18n="clock.note">時計は 01:00 → 04:00。倍率で進み方が変わり、1時間ごとにヒントが3つ補充されます（最大9）。</p>
+        </div>
+      </div>
+
+      <div class="title-actions">
+        <button id="startBtn" class="btn-primary" type="button">
+          <span class="btn-primary-glow"></span>
+          <span data-i18n="title.start">午前1:00 — 調査開始</span>
+        </button>
+        <div class="title-secondary">
+          <button id="btnHowto" class="btn-ghost" type="button" data-i18n="title.howto">遊び方</button>
+          <button id="btnSettingsTitle" class="btn-ghost" type="button" data-i18n="title.settings">設定</button>
+        </div>
+      </div>
+
+      <footer class="title-credit">
+        <span>Audio: CC0 (Kenney · OpenGameArt · HydeCo) / Web Audio</span>
+        <span>UI reference: OpenGame Game UI Database</span>
+        <span>Zero image files · 100% procedural Canvas/SVG</span>
+      </footer>
+    </div>
+  </section>
+
+  <!-- ======================= HOW TO PLAY ======================= -->
+  <section id="screenHowto" class="screen screen-panel hidden">
+    <div class="panel-card">
+      <h2 class="panel-title" data-i18n="howto.title">遊び方</h2>
+      <div class="howto-list">
+        <div class="howto-item"><div class="howto-ico">🎯</div><div><h3 data-i18n="howto.goal.t">目的</h3><p data-i18n="howto.goal.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">🕹️</div><div><h3 data-i18n="howto.controls.t">操作</h3><p data-i18n="howto.controls.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">◎</div><div><h3 data-i18n="howto.scope.t">スコープと捕獲</h3><p data-i18n="howto.scope.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">🔎</div><div><h3 data-i18n="howto.hide.t">調べる・隠れる</h3><p data-i18n="howto.hide.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">💡</div><div><h3 data-i18n="howto.hint.t">ヒント</h3><p data-i18n="howto.hint.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">🔔</div><div><h3 data-i18n="howto.time.t">時間切れ</h3><p data-i18n="howto.time.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">👻</div><div><h3 data-i18n="howto.diff.t">難易度</h3><p data-i18n="howto.diff.b"></p></div></div>
+      </div>
+      <button id="btnHowtoBack" class="btn-primary slim" type="button" data-i18n="howto.back">戻る</button>
+    </div>
+  </section>
+
+  <!-- ======================= SETTINGS ======================= -->
+  <section id="screenSettings" class="screen screen-panel hidden">
+    <div class="panel-card">
+      <h2 class="panel-title" data-i18n="set.title">設定</h2>
+
+      <div class="set-row">
+        <label class="set-label" data-i18n="set.sound">サウンド</label>
+        <div class="seg seg-2" id="soundSel">
+          <button type="button" data-sound="on" data-i18n="set.on">ON</button>
+          <button type="button" data-sound="off" data-i18n="set.off">OFF</button>
+        </div>
+      </div>
+
+      <div class="set-row">
+        <label class="set-label" for="setLang" data-i18n="set.language">言語</label>
+        <select id="setLang" class="select-lg"></select>
+      </div>
+
+      <div class="set-row">
+        <label class="set-label" data-i18n="set.textsize">文字サイズ</label>
+        <div class="seg seg-3" id="sizeSel">
+          <button type="button" data-size="std" data-i18n="set.sizeStd">標準</button>
+          <button type="button" data-size="lg" data-i18n="set.sizeLg">大</button>
+          <button type="button" data-size="xl" data-i18n="set.sizeXl">特大</button>
+        </div>
+      </div>
+
+      <div class="set-row set-row-col">
+        <label class="set-label" for="setSens"><span data-i18n="set.sens">視点感度</span> <b id="sensVal">5</b></label>
+        <div class="range-wrap">
+          <span class="range-end" data-i18n="set.sensLow">低</span>
+          <input id="setSens" type="range" min="1" max="10" step="1" value="5" />
+          <span class="range-end" data-i18n="set.sensHigh">高</span>
+        </div>
+      </div>
+
+      <div class="set-row set-row-col">
+        <label class="set-label" data-i18n="set.difficulty">難易度</label>
+        <div id="setDiffSel" class="seg seg-diff" role="group">
+          <button type="button" data-diff="easy"><span data-i18n="diff.easy">EASY</span></button>
+          <button type="button" data-diff="normal"><span data-i18n="diff.normal">NORMAL</span></button>
+          <button type="button" data-diff="hard"><span data-i18n="diff.hard">HARD</span></button>
+          <button type="button" data-diff="nightmare"><span data-i18n="diff.nightmare">NIGHTMARE</span></button>
+        </div>
+      </div>
+
+      <div class="set-row set-row-col">
+        <label class="set-label"><span data-i18n="set.clock">時計速度</span> <span id="clockNote2" class="setup-note"></span></label>
+        <div id="setClockSel" class="seg seg-clock" role="group">
+          <button type="button" data-clock="x1"><b data-i18n="clock.x1">×1.0</b><small class="clock-est" data-mult="1.0"></small></button>
+          <button type="button" data-clock="x125"><b data-i18n="clock.x125">×1.25</b><small class="clock-est" data-mult="1.25"></small></button>
+          <button type="button" data-clock="x15"><b data-i18n="clock.x15">×1.5</b><small class="clock-est" data-mult="1.5"></small></button>
+          <button type="button" data-clock="x2"><b data-i18n="clock.x2">×2.0</b><small class="clock-est" data-mult="2.0"></small></button>
+        </div>
+        <p class="clock-note" data-i18n="clock.note"></p>
+      </div>
+
+      <div class="set-credits">
+        <h3 data-i18n="set.audioTitle">音源クレジット（すべて CC0）</h3>
+        <p id="setAudioBody" data-i18n="set.audioBody"></p>
+        <h3 data-i18n="set.techTitle">技術</h3>
+        <p id="setTechBody" data-i18n="set.techBody"></p>
+        <p class="set-version" data-i18n="set.version">v0.1 · Webプロトタイプ</p>
+      </div>
+
+      <div class="panel-actions">
+        <button id="btnSettingsBack" class="btn-primary slim" type="button" data-i18n="set.back">戻る</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= GAME OVER (timeout / release) ======================= -->
+  <section id="screenGameover" class="screen screen-end screen-gameover hidden">
+    <div id="releaseFx" class="release-fx" aria-hidden="true"></div>
+    <div class="crack-layer" aria-hidden="true"></div>
+    <div class="end-card gameover-card">
+      <div class="end-eyebrow" id="goEyebrow" data-i18n="gameover.eyebrow">04:00 AM — 夜明け</div>
+      <h2 class="end-title go-title" id="goTitle" data-i18n="gameover.title">封印決壊！</h2>
+      <p class="end-sub" id="goSub" data-i18n="gameover.sub"></p>
+      <div class="end-stats">
+        <div><span class="st-label" data-i18n="gameover.captured">回収</span><b id="goCaptured">0 / 50</b></div>
+        <div><span class="st-label" data-i18n="gameover.spots">調査</span><b id="goSpots">0 / 216</b></div>
+        <div><span class="st-label" data-i18n="gameover.floor">到達階</span><b id="goFloor">2F</b></div>
+        <div><span class="st-label" data-i18n="gameover.time">時刻</span><b id="goTime">04:00</b></div>
+      </div>
+      <h3 class="codex-title" data-i18n="gameover.codex">解放されたゴースト</h3>
+      <div id="goCodexList" class="codex-list"></div>
+      <div class="end-actions">
+        <button id="btnGoRetry" class="btn-primary slim" type="button" data-i18n="gameover.retry">もう一度 1:00 から</button>
+        <button id="btnGoTitle" class="btn-ghost" type="button" data-i18n="gameover.titleBtn">タイトルへ</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= CLEAR ======================= -->
+  <section id="screenClear" class="screen screen-end screen-clear hidden">
+    <div class="clear-glow" aria-hidden="true"></div>
+    <div class="end-card clear-card">
+      <div class="end-eyebrow" id="clEyebrow" data-i18n="clear.eyebrow">BEFORE DAWN</div>
+      <h2 class="end-title cl-title" id="clTitle" data-i18n="clear.title">脱出成功！</h2>
+      <p class="end-sub" id="clSub" data-i18n="clear.sub"></p>
+      <div class="end-stats">
+        <div><span class="st-label" data-i18n="clear.captured">回収</span><b id="clCaptured">50 / 50</b></div>
+        <div><span class="st-label" data-i18n="clear.spots">調査</span><b id="clSpots">0 / 216</b></div>
+        <div><span class="st-label" data-i18n="clear.time">クリア時刻</span><b id="clTime">03:47</b></div>
+        <div><span class="st-label" data-i18n="clear.real">実時間</span><b id="clReal">--:--</b></div>
+      </div>
+      <h3 class="codex-title" data-i18n="clear.codex">封印したゴースト</h3>
+      <div id="clCodexList" class="codex-list"></div>
+      <div class="end-actions">
+        <button id="btnClRetry" class="btn-primary slim" type="button" data-i18n="clear.retry">もう一度 1:00 から</button>
+        <button id="btnClTitle" class="btn-ghost" type="button" data-i18n="clear.titleBtn">タイトルへ</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script type="module" src="js/game.js"></script>
+</body>
+</html>
