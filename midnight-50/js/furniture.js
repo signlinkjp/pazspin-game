@@ -7,6 +7,7 @@
 // ============================================================================
 
 import { clamp } from './utils.js';
+import { initFurniture3D } from './furn3d.js';
 
 /* ------------------------------- DATA ---------------------------------- */
 // x,y = world tile coords (center of the furniture footprint).
@@ -898,6 +899,8 @@ export function initFurnitureSprites() {
     const img = ctx.getImageData(0, 0, b.w, b.h);
     f.sprite = { w: b.w, h: b.h, data: img.data, smooth: true };
   }
+  // v0.3: real 3D boxes for every furniture piece (rendered by raycaster.js)
+  initFurniture3D(FURNITURE);
   return FURNITURE;
 }
 

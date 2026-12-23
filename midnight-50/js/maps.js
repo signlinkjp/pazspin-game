@@ -4,9 +4,10 @@
 
 import { FURNITURE } from './furniture.js';
 
-// Player body radius in tiles. Kept large enough that the camera can never
-// press right up against a wall / furniture billboard (0.28–0.35 target).
-export const PLAYER_RADIUS = 0.32;
+// Player body radius in tiles. v0.3: enlarged from 0.32 → 0.42 so the camera
+// stops 0.42–0.46 tiles from walls / furniture (no more crushed close-ups);
+// every doorway (1 tile wide) stays passable and BFS verifies full reachability.
+export const PLAYER_RADIUS = 0.42;
 
 export const MAP_W = 30;
 export const MAP_H = 19;
@@ -239,16 +240,27 @@ export function hasLineOfSight(floor, x0, y0, x1, y1) {
 }
 
 /** Collision test for a circular player body (walls + furniture).
- *  Always enforces at least PLAYER_RADIUS (0.32 tiles) of clearance from
+ *  Always enforces at least PLAYER_RADIUS (0.42 tiles) of clearance from
  *  walls so the camera cannot sink into a wall face or a furniture sprite. */
+const RING_N = 24;
+const RING_COS = new Float64Array(RING_N);
+const RING_SIN = new Float64Array(RING_N);
+const RING2_COS = new Float64Array(RING_N);
+const RING2_SIN = new Float64Array(RING_N);
+for (let i = 0; i < RING_N; i++) {
+  const a = (i / RING_N) * Math.PI * 2;
+  RING_COS[i] = Math.cos(a); RING_SIN[i] = Math.sin(a);
+  const b = ((i + 0.5) / RING_N) * Math.PI * 2;
+  RING2_COS[i] = Math.cos(b); RING2_SIN[i] = Math.sin(b);
+}
 export function canStand(floor, x, y, radius = PLAYER_RADIUS) {
   const r = Math.max(radius, PLAYER_RADIUS);
-  // 16-point ring + centre: a circular body that can never clip a corner.
-  // A tiny extra margin absorbs gaps between ring samples at wall corners.
+  // 48-point double ring (24 + 24 interleaved): a circular body that can never
+  // clip a wall corner, even at 1-tile door jambs.
   const rw = r + 0.035;
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    if (!isWalkableWorld(floor, x + Math.cos(a) * rw, y + Math.sin(a) * rw)) return false;
+  for (let i = 0; i < RING_N; i++) {
+    if (!isWalkableWorld(floor, x + RING_COS[i] * rw, y + RING_SIN[i] * rw)) return false;
+    if (!isWalkableWorld(floor, x + RING2_COS[i] * rw, y + RING2_SIN[i] * rw)) return false;
   }
   // Furniture colliders (circle vs circle).
   for (const f of FURNITURE) {
@@ -333,14 +345,19 @@ export function validateWorld(spots) {
       if (reachable(tx + 0.5, ty + 0.5)) roomTiles[z].ok++;
     }
     const stairsOk = STAIRS_TILES.every(([tx, ty]) => reachable(tx + 0.5, ty + 0.5));
-    const spotsOk = spots.filter((s) => s.floor === floor).filter((s) => reachable(s.x, s.y) || (() => {
-      // a spot point can sit inside the wall margin; check standable points around it
-      for (let k = 0; k < 16; k++) {
-        const a = (k / 16) * TAU_LOCAL;
-        if (reachable(s.x + Math.cos(a) * 0.8, s.y + Math.sin(a) * 0.8)) return true;
+    const spotsOk = spots.filter((s) => s.floor === floor).filter((s) => {
+      if (reachable(s.x, s.y)) return true;
+      // a corner spot can sit behind a furniture collider; accept any standable
+      // reachable point within sight of the spot (the player interacts from there)
+      for (const dd of [0.8, 1.1, 1.4, 1.7]) {
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * TAU_LOCAL;
+          const px = s.x + Math.cos(a) * dd, py = s.y + Math.sin(a) * dd;
+          if (reachable(px, py) && hasLineOfSight(floor, px, py, s.x, s.y)) return true;
+        }
       }
       return false;
-    })()).length;
+    }).length;
     const furnOk = FURNITURE.filter((f) => f.floor === floor).filter((f) => {
       for (let k = 0; k < 16; k++) {
         const a = (k / 16) * TAU_LOCAL;

@@ -14,6 +14,7 @@
   <!-- ======================= 3D VIEW ======================= -->
   <canvas id="view" aria-hidden="true"></canvas>
   <div id="fxVignette" class="fx-vignette"></div>
+  <canvas id="markerCanvas" class="marker-canvas" aria-hidden="true"></canvas>
   <div id="fxHeart" class="fx-heart"></div>
   <div id="fxSuction" class="fx-suction"></div>
   <div id="fxFlash" class="fx-flash"></div>
@@ -50,6 +51,15 @@
       </button>
       <div class="chip chip-hidden" id="chipHidden" hidden>
         <span class="chip-ico">🙈</span><span class="chip-num">•••</span>
+      </div>
+    </div>
+
+    <!-- v0.3: mini radar (always on, auto floor, tap-through) -->
+    <div class="radar-row">
+      <div class="radar-box" id="radarBox">
+        <canvas id="miniRadar" width="240" height="240" aria-hidden="true"></canvas>
+        <span id="radarFloor" class="radar-floor">1F</span>
+        <span id="radarHintFlag" class="radar-hint-flag" hidden>💡</span>
       </div>
     </div>
 
@@ -154,6 +164,11 @@
       <div class="lock-pct" id="lockPct">0%</div>
       <div class="lock-hint" id="lockHint">HOLD ✴ ABSORB</div>
     </div>
+    <!-- v0.3: target direction arrow + remaining distance (cyan → amber / white on lock) -->
+    <div id="targetGuide" class="target-guide hidden" aria-hidden="true">
+      <div class="tg-orbit"><span id="tgArrow" class="tg-arrow">▲</span></div>
+      <span id="tgDist" class="tg-dist">—</span>
+    </div>
     <div class="scope-bottom">
     </div>
   </div>
@@ -206,7 +221,7 @@
 
     <div class="title-content">
       <div class="title-topline">
-        <span class="brand-chip">T-maks original horror · Web v0.1</span>
+        <span class="brand-chip">T-maks original horror · Web v0.3</span>
         <label class="lang-mini">
           <span aria-hidden="true">🌐</span>
           <select id="titleLang" aria-label="Language"></select>

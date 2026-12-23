@@ -743,6 +743,26 @@ export const I18N = {
   },
 };
 
+// v0.3: remaining-distance guide text (near the scope reticle)
+const LOCK_REMAIN = {
+  ja: 'あと {d}m',
+  en: '{d}m away',
+  ko: '{d}m 남음',
+  'zh-CN': '还剩 {d}m',
+  'zh-TW': '還剩 {d}m',
+  es: 'a {d}m',
+  fr: 'à {d}m',
+  de: 'noch {d}m',
+  pt: 'a {d}m',
+  vi: 'còn {d}m',
+  id: '{d}m lagi',
+  th: 'อีก {d}ม.',
+};
+for (const k of Object.keys(I18N)) {
+  I18N[k]['lock.remain'] = LOCK_REMAIN[k] || LOCK_REMAIN.en;
+  I18N[k]['set.version'] = 'v0.3 · Web';
+}
+
 export const SUPPORTED_LANGS = Object.keys(I18N);
 
 export function t(lang, key, vars) {

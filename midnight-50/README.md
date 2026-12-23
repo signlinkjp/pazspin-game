@@ -1,4 +1,4 @@
-# MIDNIGHT 50 — 1:00 → 4:00（Web v0.2 / プレイアブル）
+# MIDNIGHT 50 — 1:00 → 4:00（Web v0.3 / プレイアブル）
 
 2階建て・全6部屋＋ホールに潜む **50体のプロシージャル・ゴースト** を、
 スコープ付きゴーストバスター機で **午前1:00〜4:00** の間に封印するホラー／脱出 Web ゲーム。
@@ -8,7 +8,46 @@
 - **CC0 実音源 26 ファイル**（Kenney / OpenGameArt / HydeCo 配信）＋ Web Audio 合成のハイブリッド。詳細は [`audio/CREDITS.md`](audio/CREDITS.md)。
 - **12言語対応**：ja / en / ko / zh-CN / zh-TW / es / fr / de / pt / vi / id / th（タイトル・設定・遊び方・部屋名・難易度・時計モード。スポット名・ゴースト名は日英）。
 - **プレイ中の字幕・セリフなし**：ルール説明はタイトル／遊び方画面のみ。プレイ中は時計・カウンター・EMF 波形・レーダー等の計器とアイコンのみ（ヒント時は階・部屋・スポット名＋方向パルスの短い表示）。
-- **公開 URL（v0.2）**：https://signlinkjp.github.io/pazspin-game/midnight-50/ （iPhone Safari でそのままプレイ可能）
+- **公開 URL（v0.3）**：https://signlinkjp.github.io/pazspin-game/midnight-50/ （iPhone Safari でそのままプレイ可能）
+
+## v0.3 改修（縦画面ワイドFOV・ミニレーダー・EMF反応マーカー・スワイプ視点・ロックオン強化・立体3D家具）
+
+### 1. カメラ「寄りすぎ」根治（縦画面向けワイドFOV）
+- 通常視点の plane scale を **0.66 → 0.92**（横画角 約67°→約85°、390×844 縦画面で横幅が広く見渡せる）。PC/横画面は 0.86。縦方向の見えは `PORTRAIT_ZOOM = 0.86` で少し引き気味にし、部屋の広がりを確保。
+- スコープは **plane 0.30 → 0.58（約33°→約60°）、ズーム倍率 2.2× → 約1.36×** に緩和（`SCOPE_ZOOM = BASE_PLANE / SCOPE_PLANE`）。
+- **プレイヤー半径 0.32 → 0.42 タイル**（48点ダブルリング判定）。壁から **0.455**・家具コライダーから **0.42** タイルより近づけません。BFS で階段・216スポット・全家具への到達を再検証（`worldCheck()` true）、5,144 パターンの押し付けスイープで最小 壁0.439 / 家具0.420（`bad 0`）。
+- レイキャスト最小距離 `MIN_WALL_DIST 0.22 → 0.30`、スプライト近接クランプ（`SPRITE_MIN_DIST 0.35` / `MAX_SPRITE_SCALE 1.12`）は維持。
+- 3D家具は**画面占有キャップ**つき：`MAX_FURN_SCREEN_W 0.76` / `MAX_FURN_SCREEN_H 1.02`（下限 `FURN_MIN_SCALE 0.26`）。近づくと足元中心にソフト縮小し、洗面台や柱が画面を埋め尽くしません。
+
+### 2. 常設ミニレーダー＋壁越しEMF反応マーカー
+- HUD 右上のチップ下に **120×120px の半透明ミニレーダー**（`#miniRadar` / Canvas 240×240、タップ不要・pointer-events:none）。**1F/2F を自動切替**（ドア・階段・部屋の色分け・壁線・階段をゴールドで表示）。
+  - **プレイヤー位置と向き**（シアンの矢印＋視野コーン ±(plane)）
+  - **EMF反応中の家具＝パルスするアンバー四角／ゴースト潜伏スポット＝点滅ダイヤ**
+  - **出現中ゴースト＝点滅する赤橙ドット**、**ヒント目標＝金リング点滅**（別階のときは右上に 💡 フラグ）
+- **EMF 高反応マーカー**（`#markerCanvas` オーバーレイ）：反応範囲内（`scopeDetect × 1.25` スコープ時 / `×0.95` 通常）にいる未発見ゴーストの家具・スポットに、**浮遊パルスリング＋ダイヤ＋距離（例 4.2m）** を表示。**壁の向こうでも見える**よう画面空間に投影し、壁に隠れているときは**破線リング**、遮蔽なしは実線。最大5件。スコープ中はやや強調。従来のスコープ霊気オーラも通常視点の高反応域で表示されます。
+
+### 3. 操作性大幅アップ（スワイプ視点回転）
+- 画面の空きエリアを**指で左右ドラッグすると視点が滑らかに回転**（感度5で画面全幅 ≈ 105°、スコープ中は 0.82× ≈ 86°）。`touch-action:none`＋pointer capture、`preventDefault` で iOS Safari のスクロール・選択を抑止。
+- **ジョイスティック・4つのアクションボタン・HUD・モーダル・カットイン上では視点回転しない**（誤反応防止）。ジョイスティック併用時も視点ドラッグ可。
+- スコープ中の移動速度を 0.62× → **0.78×** に引き上げ、スコープ中もストレスなく移動・旋回できます。
+
+### 4. ロックオン（吸い付くように・切れにくく）
+- **取得コーンを ×1.55 に拡大**（NORMAL 0.32→0.496 rad ≒28°）＋**画面中央優先スコア**（`centre * 0.9`）で、軽く視線を向けただけで吸い付くようにロックオン。
+- **維持コーン ×1.9（吸引中 ×2.6）**＋**0.55秒のグレース猶予**：少々カメラがブレてもロックが即切れない。グレース中はアシストを止めるので、明確に狙いを外せば猶予後に解除。狙いを戻せば再ロック。
+- **照準ガイド**（`#targetGuide`）：ターゲット方向の回転矢印＋**「あと ○m」** 距離表示。色は **シアン（探索中）→ アンバー（ロック中）→ 白光（吸引中）** に変化。スコープ十字・ロックリング・ロックヒントも同色連動。
+- 吸引は従来どおり**ロック後に新しく押した時だけ**開始（自動吸引なし）。
+
+### 5. 立体 3D 家具（`js/furn3d.js`・画像ファイル0枚）
+- 全34点の家具を**軸平行ボックス群（計120ボックス）**に作り替え：バスタブ／洗面台・鏡／冷蔵庫／ガスコンロ・調理台／ダイニングテーブル＆椅子／ソファ／暖炉／本棚／ベッド／タンス／書斎デスク／地球儀／金庫／食器棚／グランド時計／ベビーベッド／おもちゃ箱 など、部屋の向きに合わせて 90° 回転配置。
+- **41種のプロシージャル 32×32 マテリアル**（木板・レンガ・本の背表紙・ガラス・水・布・金属・時計文字盤・火の残り火・タイルなど）を Canvas なしの数式で生成。
+- レイキャスターに**面別ラスタライザ**を追加：面ごとに `x=const` / `y=const` / 天板 `z=const` を専用ループで投影し、**天板・正面・側面で明度を変え**（1.0 / 0.74 / 1.12）、壁と同じライティング（懐中電灯コーン・距離減衰・部屋パレット・フォグ・スコープのシアン×アンバー二色変換）を適用。
+- **パーピクセル深度バッファ**（`depthBuf`、壁の奥行きで初期化）：家具の面は壁 zBuffer と比較してクリップし、家具→ゴースト／マーカーの前後関係も正しく判定（壁の裏の家具は1ピクセルも描画されないことをテスト済み）。天板は目線 0.5 より低い家具で見え、テーブル・机・ベッド等は上から天板が見えます。
+- ゴースト・マーカー用のビルボードは従来の深度テストに `depthBuf` チェックを追加。家具の床影・霊気オーラは維持。
+
+### 検証（v0.3：118項目 全PASS）
+- 追加25項目：FOV設定と実描画統計（plane/zoom）、浴室ワイド視点での非破綻、洗面台への押し付け（furnClear ≧0.42・スケール上限作動）、ミニレーダー描画/タップ透過/自動階切替/スコープ中表示、壁上越しEMFマーカー＋レーダー反応、スワイプ回転（通常/スコープ/ジョイスティック除外/ボタン除外/ポーズ中無効）、広コーン取得・ヒステリシス（保持→猶予後解除→再取得）・照準ガイド色と「あと○m」・吸引白光、3D家具の全点ボックス化（120ボックス）・壁zクリップ（描画0px）・正面/側面の画像差・リビング描画。
+- 既存93項目も更新のうえ全PASS（衝突不変条件0.42、壁押し付け 0.43、性能 avg≤22ms / p95≤34ms / 内部JS描画 ≤12ms、コンソールエラー0・ページ例外0・失敗リクエスト0）。
+- v0.3 プレビュー：`downloads/midnight-50-v3-preview/`（① 浴室ワイド（洗面台がドアップにならず広く見える） ② ミニレーダー＆EMF発光マーカー ③ スコープ＋吸引ロックオン ほか押し付け/クリップ/正面・側面）。
 
 ## v0.2 改修（吸引の明確化・捕獲カットイン＆図鑑・全6部屋の家具・カメラ安全クランプ）
 
@@ -149,10 +188,11 @@ games/midnight-50/
 │   ├── config.js         ★ CLOCK_BASE_TOTAL_SECONDS / 難易度 / 時計速度 / 言語一覧
 │   ├── maps.js           2フロア（30×19）のコード生成マップ・エリア・階段・LOS
 │   ├── spots.js          216スポット生成（テーマ別アイテム・隠れスポット・depth）
-│   ├── furniture.js      全6部屋34点の家具データ＋プロシージャルCanvasスプライト（画像0枚）
+│   ├── furniture.js      全6部屋34点の家具データ（コライダー・調べる/隠れる）
+│   ├── furn3d.js         v0.3：立体3D家具（軸平行ボックス120個＋41種のプロシージャル素材・画像0枚）
 │   ├── textures.js       256×256 絵画的プロシージャル壁・床・天井テクスチャ（部屋別の素材・色温度）
 │   ├── ghosts.js         ゴースト生成・名前・スプライト・マーカー
-│   ├── raycaster.js      ゼロ画像レイキャスティング描画（バイリニア質感・部屋別ライティング・AO・二色分光グレード・吸引ワープ）
+│   ├── raycaster.js      ゼロ画像レイキャスティング描画＋3D家具の面別ラスタライズ＋パーピクセル深度バッファ（バイリニア質感・部屋別ライティング・AO・二色分光グレード・吸引ワープ）
 │   ├── viewmodel.js      一人称ゴーストバスター機ビューモデル（Canvas描画）＋分光レンズ霊気ダスト＋プラズマ放電ビーム
 │   ├── audio.js          Web Audio エンジン（CC0音源＋ループ＋フォールバック）
 │   ├── i18n.js           12言語辞書（103キー×12）＋部屋名
@@ -180,6 +220,7 @@ LD_LIBRARY_PATH=/workspace/.browser-libs2/usr/lib/x86_64-linux-gnu:/workspace/.b
 - スクリーンショット出力：`downloads/midnight-50-preview/`（01〜06 の必須6枚＋日本語/英語/多言語/隠れ/クリア/PC/特大文字の追加ショット）。
 - v0.2 追加チェック（37項目）：家具の全6部屋配置・家具ゴースト／レア度、BFS到達性（階段・216スポット・全家具）、壁/家具への押し付け不変条件スイープ（約5,600パターン）、壁・家具への実走押し付け（通常/スコープ）、ゴースト密着時の描画スケール上限、ロックオン固定・自動吸引なし・押し直し要求・吸引中UI/SE、SEALED!カットイン（肖像・名前・系統・レア度・場所・カウンター・時計停止・タップスキップ・自動消滅）、図鑑モーダル（HUD/ポーズ/空状態）、家具調査でゴースト出現、家具隠れ（覗き穴・スコープ観察・吸引不可）、60fps近辺のフレーム計測。
 - v0.2 プレビュー：`downloads/midnight-50-v2-preview/`（①家具ありの部屋 ②吸引ロックオン中 ③捕獲カットイン ④捕獲図鑑）。
+- v0.3 追加チェック（25項目）と v0.3 プレビュー：`downloads/midnight-50-v3-preview/`。検証は全118項目。
 
 ## デバッグ API・URL パラメータ
 
@@ -187,7 +228,8 @@ LD_LIBRARY_PATH=/workspace/.browser-libs2/usr/lib/x86_64-linux-gnu:/workspace/.b
   - `diff` = easy/normal/hard/nightmare、`clock` = x1/x125/x15/x2、`text` = std/lg/xl、`sound=0` で消音起動。
 - コンソールから `window.__midnight50`：
   - `getState()`（現在の状態・ロック/吸引/カットイン/隠れ/描画統計など）、`spots`（216件）、`furniture`（34件）、`ghosts`、`ghostInfo(idx)`、`spotInfo(idx)`
-  - `debug.teleport(floor,x,y,angle)`、`debug.faceSpot(idx)`、`debug.faceFurn(idx)`、`debug.placeNear(ghostIdx,dist)`、`debug.aimAtGhost(idx)`、`debug.skipTo(hourFloat)`、`debug.setTimeScale(n)`、`debug.freezeGhosts(bool)`、`debug.pause(bool)`、`debug.grantHints(n)`、`debug.captureNow(idx)`、`debug.dismissCutin()`、`debug.captureAll()`、`debug.worldCheck()`、`debug.canStand(floor,x,y,r)`、`debug.wallDistance(floor,x,y)`、`debug.furnClearance(floor,x,y)`、`debug.rendererStats()`
+  - `debug.teleport(floor,x,y,angle)`、`debug.faceSpot(idx)`、`debug.faceFurn(idx)`、`debug.placeNear(ghostIdx,dist)`、`debug.aimAtGhost(idx)`、`debug.skipTo(hourFloat)`、`debug.setTimeScale(n)`、`debug.freezeGhosts(bool)`、`debug.hideFurniture(bool)`、`debug.pause(bool)`、`debug.grantHints(n)`、`debug.captureNow(idx)`、`debug.dismissCutin()`、`debug.captureAll()`、`debug.worldCheck()`、`debug.canStand(floor,x,y,r)`、`debug.wallDistance(floor,x,y)`、`debug.furnClearance(floor,x,y)`、`debug.rendererStats()`
+  - `getState()` は v0.3 追加で `furnKMin` / `furnScaled` / `renderStats`（plane・zoom・furnDrawn・furnPixels・minFurnK）/ `radar`（floor・blips）/ `emfMarkers` / `guide` / `lockGrace` / `lookDrags` / `swipeTurnRad` / `cpuMs` を返します。
 
 ## 既知の制限 / 次バージョン候補（v0.3 以降）
 

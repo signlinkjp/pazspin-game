@@ -5,14 +5,14 @@
 // ============================================================================
 
 import {
-  AREAS, SPAWN_1F, STAIR_ARRIVAL, PLAYER_RADIUS, wallDistance, furnitureClearance, validateWorld,
+  AREAS, FLOORS, MAP_W, MAP_H, SPAWN_1F, STAIR_ARRIVAL, PLAYER_RADIUS, wallDistance, furnitureClearance, validateWorld,
   isWalkableWorld, canStand, areaAt, isStairsTile, hasLineOfSight, tileAt,
 } from './maps.js';
 import { SPOTS, TOTAL_SPOTS, TOTAL_HIDE_SPOTS } from './spots.js';
 import { FURNITURE, furnName, initFurnitureSprites, resetFurnitureState } from './furniture.js';
 import { createTextures } from './textures.js';
 import { generateGhosts, makeMarkerSprites, ensureGhostFrame, drawGhostPortrait, BODY_LABELS } from './ghosts.js';
-import { Renderer, BASE_PLANE, SCOPE_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE } from './raycaster.js';
+import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js';
 import { ViewModel } from './viewmodel.js';
 import { AudioEngine } from './audio.js';
 import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js';
@@ -25,6 +25,10 @@ import { clamp, angleDiff, hashString, lerp, TAU, mulberry32 } from './utils.js'
 
 const $ = (id) => document.getElementById(id);
 const pad2 = (n) => String(n).padStart(2, '0');
+
+// v0.3 lock-on tuning: wider acquisition cone + sticky hold (hysteresis)
+const LOCK_ACQ_MULT = 1.55;    // acquisition half-cone = lockCone * 1.55
+const LOCK_GRACE_SEC = 0.55;   // seconds a lock survives a camera wobble outside the keep cone
 
 /* ----------------------------- SETTINGS ------------------------------- */
 const SETTINGS_KEY = 'midnight50.settings.v1';
@@ -91,6 +95,15 @@ const G = {
   captured: 0,
   investigated: 0,
   codex: [],
+  lockGrace: 0,
+  guide: null,
+  emfMarkers: [],
+  radarInfo: null,
+  furnK: [],
+  lookDrags: 0,
+  lookDragPx: 0,
+  swipeTurnRad: 0,
+  debugHideFurniture: false,
   floor: 1,
   x: SPAWN_1F.x,
   y: SPAWN_1F.y,
@@ -171,6 +184,7 @@ function cacheDom() {
     'areaBanner', 'areaBannerIcon', 'areaBannerText',
     'hintToast', 'hintFloor', 'hintRoom', 'hintSpot', 'hintRadar', 'hintArrow',
     'signal', 'clockFlash', 'prompt', 'promptIcon', 'promptText',
+    'miniRadar', 'radarBox', 'radarFloor', 'radarHintFlag', 'markerCanvas', 'targetGuide', 'tgArrow', 'tgDist',
     'scopeOverlay', 'sensorArrow', 'sensorDist', 'emfCanvas', 'emfBars', 'emfLevel', 'scopeNeedle',
     'scopeTargetLabel', 'scopeTarget', 'scopeDist', 'lockReticle', 'lockName', 'lockRing', 'lockPct', 'scopePrompt',
     'controls', 'joystick', 'joyKnob', 'btnHint', 'hintBadge', 'btnScope', 'scopeBtnLabel',
@@ -390,6 +404,14 @@ function startGame() {
   G.captured = 0;
   G.investigated = 0;
   G.codex = [];
+  G.lockGrace = 0;
+  G.guide = null;
+  G.emfMarkers = [];
+  G.radarInfo = null;
+  G.furnK = FURNITURE.map(() => 1);
+  G.lookDrags = 0;
+  G.lookDragPx = 0;
+  G.swipeTurnRad = 0;
   G.floor = 1;
   G.maxFloor = 1;
   G.x = SPAWN_1F.x;
@@ -466,6 +488,12 @@ function startGame() {
   dom.codexModal.classList.add('hidden');
   dom.fxSuction.style.opacity = '0';
   dom.fxHeart.style.opacity = '0';
+  dom.targetGuide.classList.add('hidden');
+  dom.radarHintFlag.hidden = true;
+  dom.radarBox.classList.remove('f2');
+  dom.radarFloor.textContent = '1F';
+  const mk = dom.markerCanvas.getContext('2d');
+  mk.clearRect(0, 0, dom.markerCanvas.width, dom.markerCanvas.height);
   resetHintUi();
 
   updateHud();
@@ -640,7 +668,7 @@ function enterHide(target, kind = 'spot') {
   G.suctionHeld = false; G.suctionBtn = false; G.suctionLatch = false; G.suctionRaw = false;
   audio.stopSuction();
   if (kind !== 'furn' && G.scope) setScope(false);
-  G.gauge = 0; G.lockedGhost = null;
+  G.gauge = 0; G.lockedGhost = null; G.lockGrace = 0;
   dom.hiddenOverlay.classList.add('show');
   dom.hiddenOverlay.classList.toggle('peephole', kind === 'furn');
   dom.chipHidden.hidden = false;
@@ -674,7 +702,7 @@ function changeFloor() {
   dom.hiddenOverlay.classList.remove('show');
   dom.hiddenOverlay.classList.remove('peephole');
   dom.chipHidden.hidden = true;
-  G.gauge = 0; G.lockedGhost = null;
+  G.gauge = 0; G.lockedGhost = null; G.lockGrace = 0;
   G.suctionHeld = false; G.suctionBtn = false; G.suctionLatch = false; G.suctionRaw = false;
   audio.stopSuction();
   audio.interact('door');
@@ -689,6 +717,7 @@ function setScope(on) {
   G.scope = on;
   G.gauge = 0;
   G.lockedGhost = null;
+  G.lockGrace = 0;
   G.suctionLatch = false; G.suctionRaw = false; G.suctionWarn = 0;
   if (!on) { G.suctionHeld = false; G.suctionBtn = false; audio.stopSuction(); }
   if (on) {
@@ -786,6 +815,7 @@ function captureGhost(g) {
   G.codex.push(entry);
   G.gauge = 0;
   G.lockedGhost = null;
+  G.lockGrace = 0;
   G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.suctionRaw = false;
   G.shotFlash = 1;
   audio.stopSuction();
@@ -1101,7 +1131,7 @@ function update(dt, now) {
 
   let moving = false;
   if (!G.hidden && G.stunned <= 0) {
-    const speed = (keys.shift ? 2.75 : 1.85) * (G.scope ? 0.62 : 1);
+    const speed = (keys.shift ? 2.75 : 1.85) * (G.scope ? 0.78 : 1);
     const dirX = Math.cos(G.angle), dirY = Math.sin(G.angle);
     let mx = dirX * fwd + (-dirY) * strafe;
     let my = dirY * fwd + dirX * strafe;
@@ -1214,54 +1244,71 @@ function update(dt, now) {
     }
   }
 
-  // ---- scope lock & capture gauge ----
-  // Lock-on target is FIXED once acquired (no silent target swapping): the
-  // current ghost stays locked while it is valid, and a new lock is only
-  // searched when there is none. Capture only progresses while the player
-  // explicitly holds Absorb from a fresh press made AFTER the lock.
+  // ---- scope lock & capture gauge (v0.3: wide cone + sticky hysteresis) ----
+  // Acquisition: wide cone (lockCone * LOCK_ACQ_MULT) with a centre-of-reticle
+  // priority so glancing near a ghost snaps the lock on. Keeping: a wider keep
+  // cone plus a short grace timer so a small wobble never drops the lock (no
+  // aim assist during grace, so deliberately turning away still releases it).
   let lock = null;
+  let lockAim = false;
   if (G.scope && G.screen === 'playing') {
     const cur = G.lockedGhost;
-    let keep = false;
-    if (cur && cur.state === 'emerged' && cur.floor === G.floor) {
-      const dx = cur.x - G.x, dy = cur.y - G.y, dist = Math.hypot(dx, dy);
-      const aDiff = Math.abs(angleDiff(G.angle, Math.atan2(dy, dx)));
-      const cone = diff.lockCone * (G.suctionHeld ? 2.4 : 1.35);
-      if (dist <= diff.lockRange * 1.15 && aDiff <= cone && hasLineOfSight(G.floor, G.x, G.y, cur.x, cur.y)) keep = true;
+    const curAlive = !!(cur && cur.state === 'emerged' && cur.floor === G.floor);
+    let keepCone = 0, wobbleCone = 0, curDist = 99, curADiff = 9, curLos = false;
+    if (curAlive) {
+      const dx = cur.x - G.x, dy = cur.y - G.y;
+      curDist = Math.hypot(dx, dy);
+      curADiff = Math.abs(angleDiff(G.angle, Math.atan2(dy, dx)));
+      curLos = hasLineOfSight(G.floor, G.x, G.y, cur.x, cur.y);
+      keepCone = diff.lockCone * (G.suctionHeld ? 2.6 : 1.9);
+      wobbleCone = diff.lockCone * (G.suctionHeld ? 4.4 : 3.4);
     }
-    if (keep) lock = cur;
-    else {
+    if (curAlive && curLos && curDist <= diff.lockRange * 1.28 && curADiff <= keepCone) {
+      G.lockGrace = LOCK_GRACE_SEC;
+      lock = cur;
+      lockAim = true;
+    } else if (curAlive && curLos && curDist <= diff.lockRange * 1.42 && curADiff <= wobbleCone && G.lockGrace > 0) {
+      G.lockGrace = Math.max(0, G.lockGrace - dt);
+      if (G.lockGrace > 0) lock = cur;
+    }
+    if (!lock) {
+      G.lockGrace = 0;
       let bestScore = -1;
+      const acqCone = diff.lockCone * LOCK_ACQ_MULT;
       for (const g of G.ghosts) {
         if (g.state !== 'emerged' || g.floor !== G.floor) continue;
         const dx = g.x - G.x, dy = g.y - G.y;
         const dist = Math.hypot(dx, dy);
         if (dist > diff.lockRange) continue;
         const aDiff = Math.abs(angleDiff(G.angle, Math.atan2(dy, dx)));
-        if (aDiff > diff.lockCone) continue;
+        if (aDiff > acqCone) continue;
         if (!hasLineOfSight(G.floor, G.x, G.y, g.x, g.y)) continue;
-        const score = Math.cos(aDiff) * 1.5 - dist * 0.05;
+        const centre = 1 - Math.min(1, aDiff / acqCone);
+        const score = Math.cos(aDiff) * 1.6 - dist * 0.045 + centre * 0.9;
         if (score > bestScore) { bestScore = score; lock = g; }
       }
     }
+  } else {
+    G.lockGrace = 0;
   }
   if (lock !== G.lockedGhost) {
-    if (G.lockedGhost && !lock) { audio.lockLost(); }
+    if (G.lockedGhost && !lock) { audio.lockLost(); G.lockGrace = 0; }
     if (lock) {
       G.gauge = 0;
       G.lockFlash = 1;
+      G.lockGrace = LOCK_GRACE_SEC;
       audio.lockOn();
       try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) { /* ignore */ }
     }
     G.lockedGhost = lock;
     G.suctionLatch = false;
   }
-  if (G.scope && G.lockedGhost) {
+  if (G.scope && G.lockedGhost && lockAim) {
     // aim assist: ease the view onto the locked ghost
     const g = G.lockedGhost;
     const want = Math.atan2(g.y - G.y, g.x - G.x);
     const d = angleDiff(G.angle, want);
-    const assist = diff.aimAssist * (G.suctionHeld ? 1.0 : 0.5);
+    const assist = diff.aimAssist * (G.suctionHeld ? 1.25 : 0.85);
     G.angle += clamp(d, -1, 1) * Math.min(Math.abs(d), assist * dt);
   }
 
@@ -1285,7 +1332,7 @@ function update(dt, now) {
   if (suctionActive && G.lockedGhost) {
     const g = G.lockedGhost;
     const dist = Math.hypot(g.x - G.x, g.y - G.y);
-    if (dist > diff.lockRange * 1.15) {
+    if (dist > diff.lockRange * 1.42) {
       G.suctionLatch = false;
     } else {
       const proximity = clamp(1.22 - dist * 0.07, 0.55, 1.25);
@@ -1298,6 +1345,10 @@ function update(dt, now) {
     G.gauge = Math.max(0, G.gauge - dt * diff.gaugeDecay);
     audio.stopSuction();
   }
+
+  // ---- v0.3: target direction guide + EMF reaction markers ----
+  G.guide = computeGuide();
+  G.emfMarkers = computeEmfMarkers();
 
   // ---- viewmodel / scope transitions ----
   const scopeWant = G.scope ? 1 : 0;
@@ -1379,6 +1430,273 @@ function update(dt, now) {
   frameAvg = frameAvg * 0.95 + (dt * 1000) * 0.05;
   if (frameCount % 120 === 0 && frameAvg > 30 && renderer.quality > 0.6) {
     renderer.setQuality(renderer.quality - 0.12);
+  }
+}
+
+/* ------------- v0.3: target guide / EMF markers / mini radar ------------- */
+/** Hidden ghosts within this range raise the EMF reaction (spots + furniture). */
+function reactionRange(diff) {
+  return diff.scopeDetect * (G.scope ? 1.25 : 0.95);
+}
+
+/** Arrow + remaining distance toward the locked ghost / nearest uncaptured one. */
+function computeGuide() {
+  let g = G.lockedGhost;
+  if (g) {
+    const d = Math.hypot(g.x - G.x, g.y - G.y);
+    const rot = angleDiff(G.angle, Math.atan2(g.y - G.y, g.x - G.x));
+    return { ghostIdx: g.idx, dist: d, rot, state: G.suctionHeld ? 'sucking' : 'locked', x: g.x, y: g.y };
+  }
+  let best = null, bd = 17;
+  for (const x of G.ghosts) {
+    if (x.state === 'captured' || x.state === 'released' || x.floor !== G.floor) continue;
+    const a = ghostAnchor(x);
+    const px = x.state === 'emerged' ? x.x : a.x, py = x.state === 'emerged' ? x.y : a.y;
+    const d = Math.hypot(px - G.x, py - G.y);
+    if (d < bd) { bd = d; best = { g: x, px, py, d }; }
+  }
+  if (!best) return null;
+  const want = Math.atan2(best.py - G.y, best.px - G.x);
+  return { ghostIdx: best.g.idx, dist: best.d, rot: angleDiff(G.angle, want), state: 'search', x: best.px, y: best.py };
+}
+
+/** High-reaction furniture / spots (hidden ghosts) for pulse markers + radar. */
+function computeEmfMarkers() {
+  const diff = G.diff;
+  const R = reactionRange(diff);
+  const list = [];
+  for (const g of G.ghosts) {
+    if (g.state !== 'hidden' || g.floor !== G.floor) continue;
+    const a = ghostAnchor(g);
+    const d = Math.hypot(a.x - G.x, a.y - G.y);
+    if (d > R) continue;
+    const reaction = clamp(1 - d / R, 0, 1);
+    const k = a.furn ? (G.furnK[a.furn.idx] || 1) : 1;
+    const z = a.furn
+      ? ((a.furn.boxTop || a.furn.height) * k + 0.26)
+      : Math.max(0.30, (a.spot.z || 0.4) + 0.22);
+    list.push({
+      kind: a.furn ? 'furn' : 'spot', floor: a.floor, x: a.x, y: a.y, z, d, reaction,
+      furnIdx: a.furn ? a.furn.idx : null, spotIdx: a.spot ? a.spot.idx : null, ghostIdx: g.idx,
+    });
+  }
+  list.sort((a, b) => (b.reaction - a.reaction) || (a.d - b.d));
+  return list.slice(0, 5);
+}
+
+/* ---- mini radar: cached floor-plan background (2 floors) ---- */
+const RADAR_PX = 240;
+const radarBg = { 1: null, 2: null };
+function getRadarBg(floor) {
+  if (radarBg[floor]) return radarBg[floor];
+  const cv = document.createElement('canvas');
+  cv.width = RADAR_PX; cv.height = RADAR_PX;
+  const c = cv.getContext('2d');
+  const tile = RADAR_PX / MAP_W;
+  const yOff = (RADAR_PX - MAP_H * tile) / 2;
+  const grid = FLOORS[floor].grid, zones = FLOORS[floor].zones;
+  const solid = (xx, yy) => {
+    if (xx < 0 || yy < 0 || xx >= MAP_W || yy >= MAP_H) return true;
+    const cc = grid[yy][xx]; return !(cc === '.' || cc === 's');
+  };
+  for (let ty = 0; ty < MAP_H; ty++) {
+    for (let tx = 0; tx < MAP_W; tx++) {
+      const ch = grid[ty][tx];
+      if (ch !== '.' && ch !== 's') continue;
+      const area = AREAS[zones[ty][tx]];
+      c.fillStyle = (area.accent || '#6ff0ff') + '3d';
+      c.fillRect(tx * tile, yOff + ty * tile, tile + 0.5, tile + 0.5);
+      if (ch === 's') {
+        c.fillStyle = 'rgba(255, 209, 102, 0.88)';
+        c.fillRect(tx * tile + 1, yOff + ty * tile + 1, tile - 2, tile - 2);
+      }
+    }
+  }
+  c.strokeStyle = 'rgba(150, 225, 245, 0.62)';
+  c.lineWidth = 1.6;
+  c.beginPath();
+  for (let ty = 0; ty < MAP_H; ty++) {
+    for (let tx = 0; tx < MAP_W; tx++) {
+      const ch = grid[ty][tx];
+      if (ch !== '.' && ch !== 's') continue;
+      const x = tx * tile, y = yOff + ty * tile;
+      if (solid(tx, ty - 1)) { c.moveTo(x, y); c.lineTo(x + tile, y); }
+      if (solid(tx, ty + 1)) { c.moveTo(x, y + tile); c.lineTo(x + tile, y + tile); }
+      if (solid(tx - 1, ty)) { c.moveTo(x, y); c.lineTo(x, y + tile); }
+      if (solid(tx + 1, ty)) { c.moveTo(x + tile, y); c.lineTo(x + tile, y + tile); }
+    }
+  }
+  c.stroke();
+  radarBg[floor] = { cv, tile, yOff };
+  return radarBg[floor];
+}
+
+let radarCtx = null;
+function drawMiniRadar(now) {
+  const cv = dom.miniRadar;
+  if (!cv) return;
+  if (!radarCtx) radarCtx = cv.getContext('2d');
+  const c = radarCtx, S = RADAR_PX;
+  const bg = getRadarBg(G.floor);
+  const tile = bg.tile, yOff = bg.yOff;
+  c.clearRect(0, 0, S, S);
+  c.drawImage(bg.cv, 0, 0);
+  const tsec = now / 1000;
+  const toX = (x) => x * tile;
+  const toY = (y) => yOff + y * tile;
+  const blips = [];
+  // EMF reaction points (hidden ghosts in furniture / spots)
+  for (const m of G.emfMarkers) {
+    const pulse = 0.5 + 0.5 * Math.sin(tsec * 7.5 + (m.furnIdx ?? m.spotIdx ?? 0) * 1.7);
+    const bx = toX(m.x), by = toY(m.y);
+    if (m.kind === 'furn') {
+      const s = 5 + 2.5 * pulse;
+      c.fillStyle = `rgba(255, 170, 70, ${(0.45 + 0.5 * m.reaction).toFixed(3)})`;
+      c.fillRect(bx - s / 2, by - s / 2, s, s);
+      c.strokeStyle = 'rgba(255, 235, 190, 0.95)'; c.lineWidth = 1.2;
+      c.strokeRect(bx - s / 2, by - s / 2, s, s);
+    } else {
+      const r = 3.5 + 2.5 * pulse;
+      c.strokeStyle = `rgba(255, 214, 120, ${(0.55 + 0.45 * m.reaction).toFixed(3)})`;
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.moveTo(bx, by - r); c.lineTo(bx + r, by); c.lineTo(bx, by + r); c.lineTo(bx - r, by); c.closePath();
+      c.stroke();
+    }
+    blips.push({ type: 'reaction', kind: m.kind, x: +m.x.toFixed(2), y: +m.y.toFixed(2), d: +m.d.toFixed(2), reaction: +m.reaction.toFixed(2) });
+  }
+  // emerged ghosts on this floor: blinking red-orange dot
+  for (const g of G.ghosts) {
+    if (g.state !== 'emerged' || g.floor !== G.floor) continue;
+    const a = 0.5 + 0.5 * Math.sin(tsec * 9 + g.idx * 1.3);
+    const r = 4 + 1.6 * a;
+    c.fillStyle = `rgba(255, 96, 110, ${(0.55 + 0.45 * a).toFixed(3)})`;
+    c.beginPath(); c.arc(toX(g.x), toY(g.y), r, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(255, 220, 220, 0.9)'; c.lineWidth = 1.2; c.stroke();
+    blips.push({ type: 'emerged', ghostIdx: g.idx, x: +g.x.toFixed(2), y: +g.y.toFixed(2), d: +Math.hypot(g.x - G.x, g.y - G.y).toFixed(2) });
+  }
+  // hint target (gold pulsing ring on this floor; other floors → DOM flag)
+  let hintHere = false;
+  if (G.hintTarget && now < G.hintUntil && G.hintTarget.floor === G.floor) {
+    hintHere = true;
+    const a = 0.5 + 0.5 * Math.sin(tsec * 12);
+    const r = 6 + 3 * a;
+    c.strokeStyle = `rgba(255, 220, 110, ${(0.65 + 0.35 * a).toFixed(3)})`;
+    c.lineWidth = 2.2;
+    c.beginPath(); c.arc(toX(G.hintTarget.x), toY(G.hintTarget.y), r, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = 'rgba(255, 236, 170, 0.95)';
+    c.beginPath(); c.arc(toX(G.hintTarget.x), toY(G.hintTarget.y), 3, 0, Math.PI * 2); c.fill();
+    blips.push({ type: 'hint', x: +G.hintTarget.x.toFixed(2), y: +G.hintTarget.y.toFixed(2) });
+  }
+  // player arrow + view cone
+  c.save();
+  c.translate(toX(G.x), toY(G.y));
+  c.rotate(G.angle);
+  const half = Math.atan(G.scope ? SCOPE_PLANE : BASE_PLANE) * 0.88;
+  const R = 30;
+  const grad = c.createRadialGradient(0, 0, 2, 0, 0, R);
+  grad.addColorStop(0, 'rgba(120, 240, 255, 0.42)');
+  grad.addColorStop(1, 'rgba(120, 240, 255, 0)');
+  c.fillStyle = grad;
+  c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R, -half, half); c.closePath(); c.fill();
+  c.fillStyle = '#8ff6ff';
+  c.strokeStyle = 'rgba(4, 12, 18, 0.9)'; c.lineWidth = 1.5;
+  c.beginPath(); c.moveTo(9, 0); c.lineTo(-6, 5.5); c.lineTo(-2.5, 0); c.lineTo(-6, -5.5); c.closePath();
+  c.fill(); c.stroke();
+  c.restore();
+  // DOM labels
+  const fTxt = `${G.floor}F`;
+  if (dom.radarFloor.textContent !== fTxt) dom.radarFloor.textContent = fTxt;
+  dom.radarBox.classList.toggle('f2', G.floor === 2);
+  const hintOther = !!(G.hintTarget && now < G.hintUntil && G.hintTarget.floor !== G.floor);
+  dom.radarHintFlag.hidden = !hintOther;
+  G.radarInfo = {
+    floor: G.floor, drawn: true, width: cv.width, height: cv.height,
+    cssW: dom.radarBox.clientWidth, cssH: dom.radarBox.clientHeight,
+    blips, hintHere, hintOtherFloor: hintOther,
+    player: { x: +G.x.toFixed(2), y: +G.y.toFixed(2), angle: +G.angle.toFixed(3) },
+  };
+}
+
+/* ---- EMF reaction markers drawn over the view (visible through walls) ---- */
+let mkCtx = null;
+let mkSize = { w: 0, h: 0, dpr: 1 };
+function ensureMarkerCanvas() {
+  const cv = dom.markerCanvas;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = window.innerWidth, h = window.innerHeight;
+  if (mkSize.w !== w || mkSize.h !== h || mkSize.dpr !== dpr) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    mkSize = { w, h, dpr };
+    mkCtx = null;
+  }
+  if (!mkCtx) mkCtx = cv.getContext('2d');
+  return mkCtx;
+}
+function drawMarkers(now) {
+  const ctx = ensureMarkerCanvas();
+  const W = mkSize.w, H = mkSize.h, dpr = mkSize.dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (!renderer || !renderer.cam) return;
+  const tsec = now / 1000;
+  // EMF reaction markers (hidden ghost anchors): pulse ring + diamond + distance
+  for (let i = 0; i < G.emfMarkers.length; i++) {
+    const m = G.emfMarkers[i];
+    const pr = renderer.project(m.x, m.y, m.z);
+    if (!pr.visible || !pr.onScreen) continue;
+    // keep the marker in a comfortable on-screen band (never buried under the
+    // top HUD chips or the bottom touch controls)
+    const sxM = clamp(pr.sx, 18, W - 18);
+    const bandTop = G.scope ? H * 0.46 - Math.min(W, H) * 0.46 * 0.72 : H * 0.235;
+    const bandBot = G.scope ? H * 0.46 + Math.min(W, H) * 0.46 * 0.30 : H * 0.62;
+    const syM = clamp(pr.sy, bandTop, bandBot);
+    const pulse = 0.5 + 0.5 * Math.sin(tsec * (4.5 + 3 * m.reaction) + i * 1.9);
+    const hot = m.reaction;
+    const sc = Math.max(0.5, Math.min(1.25, 2.1 / Math.max(0.7, pr.dist)));
+    const R = (8 + 8 * hot + 2.5 * pulse) * sc * (G.scope ? 1.1 : 1);
+    const a = Math.min(1, (0.34 + 0.6 * hot) * (0.85 + 0.15 * pulse));
+    const cx = sxM, cy = syM;
+    ctx.save();
+    // cheap two-step glow (no per-frame gradients)
+    ctx.fillStyle = `rgba(255, 196, 104, ${(0.10 * a).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 2.0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = `rgba(255, 205, 120, ${(0.16 * a).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 1.35, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = `rgba(255, 214, 140, ${a.toFixed(3)})`;
+    ctx.lineWidth = 2;
+    if (pr.occluded) ctx.setLineDash([4, 4]);   // dashed = signal through a wall
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    const d = R * 0.46;
+    ctx.fillStyle = `rgba(255, 240, 200, ${Math.min(1, a + 0.18).toFixed(3)})`;
+    ctx.beginPath(); ctx.moveTo(cx, cy - d); ctx.lineTo(cx + d, cy); ctx.lineTo(cx, cy + d); ctx.lineTo(cx - d, cy); ctx.closePath(); ctx.fill();
+    const txt = `${m.d.toFixed(1)}m`;
+    ctx.font = '700 10px ui-monospace, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(txt).width + 10;
+    ctx.fillStyle = 'rgba(6, 10, 16, 0.72)';
+    ctx.fillRect(cx - tw / 2, cy + R + 3, tw, 15);
+    ctx.fillStyle = `rgba(255, 230, 180, ${Math.min(1, a + 0.2).toFixed(3)})`;
+    ctx.fillText(txt, cx, cy + R + 11);
+    ctx.restore();
+  }
+  // hinted target beacon (gold, through walls)
+  if (G.hintTarget && now < G.hintUntil && G.hintTarget.floor === G.floor) {
+    const pr = renderer.project(G.hintTarget.x, G.hintTarget.y, 0.45);
+    if (pr.visible && pr.onScreen) {
+      const pulse = 0.5 + 0.5 * Math.sin(tsec * 10);
+      const R = 16 + 8 * pulse;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 220, 110, ${(0.6 + 0.35 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(pr.sx, pr.sy, R, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 240, 190, ${(0.4 + 0.3 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(pr.sx, pr.sy, R * 1.6, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
   }
 }
 
@@ -1534,36 +1852,31 @@ function buildSprites(now, pose) {
     });
   }
 
-  // ---- furniture billboards (+ floor shadows, haunted rattles/aura) ----
+  // ---- furniture: true 3D boxes are drawn by the raycast renderer (v0.3) ----
+  // Here we only add their soft floor contact shadow and the haunted-ghost
+  // aura beacon that floats right above the furniture top.
+  const hotR = reactionRange(G.diff);
   for (const f of FURNITURE) {
     if (f.floor !== camFloor) continue;
-    const sp = f.sprite;
-    if (!sp) continue;
     const dist = Math.hypot(f.x - G.x, f.y - G.y);
     if (dist > 15) continue;
+    const k = G.furnK[f.idx] || 1;
     const fg = f.ghostId !== null ? G.ghosts[f.ghostId] : null;
     const haunted = !!(fg && fg.state === 'hidden');
-    let sway = 0, glow = 1;
-    if (haunted) {
-      const rattle = Math.max(0, Math.sin(tsec * 7.5 + f.idx * 1.7) - 0.55) / 0.45;
-      sway = Math.sin(tsec * 43 + f.idx * 2.1) * 0.016 * rattle;
-      glow = 1 + 0.16 * rattle;
-    }
-    const lit = clamp(1.12 - dist * 0.085, 0.30, 1.0) * (inScope ? 1.12 : 1.0);
-    const shadowH = Math.min(0.9, f.height * 0.55 + 0.18);
+    const shadowH = Math.min(0.9, f.height * 0.55 + 0.18) * k;
     out.push({
       sprite: markerSprites.shadow, x: f.x, y: f.y,
       zBase: -0.5 * shadowH, height: shadowH, alpha: 0.6, brightness: 0.0, fogAmt: 0.04,
     });
-    out.push({
-      sprite: sp, x: f.x, y: f.y, zBase: 0, height: f.height,
-      alpha: 1, brightness: lit * glow, fogAmt: 0.32, jx: sway,
-    });
-    if (haunted && inScope && dist < G.diff.scopeDetect + 2.5) {
-      const p = 1 + 0.28 * Math.sin(tsec * 5 + f.idx);
+    if (haunted && dist < hotR) {
+      const topZ = (f.boxTop || f.height) * k;
+      const p = 1 + 0.30 * Math.sin(tsec * 5.5 + f.idx);
+      const hot = 1 - dist / hotR;
       out.push({
         sprite: markerSprites.aura, x: f.x, y: f.y,
-        zBase: f.height * 0.62, height: 0.36 * p, alpha: 0.9, brightness: 1.25 * p, fogAmt: 0.2,
+        zBase: topZ + 0.05 + 0.04 * Math.sin(tsec * 2.4 + f.idx),
+        height: (0.26 + 0.10 * hot) * p,
+        alpha: 0.55 + 0.40 * hot, brightness: 1.2 + 0.3 * hot, fogAmt: 0.15,
       });
     }
   }
@@ -1581,20 +1894,23 @@ function buildSprites(now, pose) {
   // spot markers
   const marks = [];
   const range = inScope ? 8.5 : 5.0;
+  const spotScan = Math.max(range, hotR);
   for (const s of SPOTS) {
     if (s.floor !== camFloor) continue;
     const dx = s.x - G.x, dy = s.y - G.y;
     const d2 = dx * dx + dy * dy;
-    if (d2 > range * range) continue;
+    if (d2 > spotScan * spotScan) continue;
     const d = Math.sqrt(d2);
     if (s.ghostId !== null) {
       const g = G.ghosts[s.ghostId];
-      if (g && g.state === 'hidden' && inScope && d < G.diff.scopeDetect) {
+      if (g && g.state === 'hidden' && ((inScope && d < G.diff.scopeDetect) || d < hotR)) {
+        const hot = 1 - Math.min(1, d / hotR);
         const p = 1 + 0.32 * Math.sin(tsec * 5 + s.idx);
-        marks.push({ d, s: { sprite: markerSprites.aura, x: s.x, y: s.y, zBase: Math.max(0.12, s.z), height: 0.34 * p, alpha: 0.95, brightness: 1.25 * p, fogAmt: 0.2 } });
+        marks.push({ d, s: { sprite: markerSprites.aura, x: s.x, y: s.y, zBase: Math.max(0.12, s.z), height: (inScope ? 0.34 : 0.30) * p, alpha: 0.7 + 0.28 * hot, brightness: 1.15 + 0.25 * hot, fogAmt: 0.2 } });
         continue;
       }
     }
+    if (d > range) continue;
     if (s.investigated) {
       if (d < 4.2) marks.push({ d, s: { sprite: markerSprites.seal, x: s.x, y: s.y, zBase: Math.max(0.08, s.z), height: 0.11, alpha: 0.34, brightness: 0.9, fogAmt: 0.3 } });
     } else if (inScope || d < 4.4) {
@@ -1627,13 +1943,14 @@ function renderGame(now) {
     bob: G.bob,
     shakeX: G.shakeX,
     shakeY: G.shakeY + swayY,
+    furnK: G.furnK,
     glitch: G.scope ? clamp((now < G.glitchUntil ? 1.0 : 0) + ((G.suctionHeld || G.gauge > 0.05) && G.lockedGhost ? 0.5 + 0.4 * Math.sin(G.timeSec * 19) : 0), 0, 1.4) : 0,
   };
   const vmState = buildViewmodelState();
   const pose = viewmodel.computePose(renderer.cssW, renderer.cssH, vmState);
   vmState.ghostScreen = null;
   const sprites = buildSprites(now, pose);
-  renderer.render(cam, textures, sprites);
+  renderer.render(cam, textures, sprites, G.debugHideFurniture ? [] : FURNITURE);
   // project the locked ghost onto the screen for the suction beam / lens FX
   if (G.scope && G.lockedGhost) {
     const g = G.lockedGhost;
@@ -1695,6 +2012,22 @@ function syncDynamicDom(now) {
       rot = angleDiff(G.angle, want);
     }
     dom.hintArrow.style.setProperty('--rot', `${(rot * 180 / Math.PI).toFixed(1)}deg`);
+  }
+
+  // v0.3: always-on mini radar + through-wall EMF markers
+  drawMiniRadar(now);
+  if ((domTick & 1) === 0) drawMarkers(now);
+
+  // v0.3: target direction guide (scope only)
+  if (G.scope && G.guide) {
+    if (dom.targetGuide.classList.contains('hidden')) dom.targetGuide.classList.remove('hidden');
+    dom.targetGuide.classList.toggle('locked', G.guide.state === 'locked');
+    dom.targetGuide.classList.toggle('sucking', G.guide.state === 'sucking');
+    dom.tgArrow.style.setProperty('--rot', `${(G.guide.rot * 180 / Math.PI).toFixed(1)}deg`);
+    const gTxt = t(settings.lang, 'lock.remain', { d: G.guide.dist.toFixed(1) });
+    if (dom.tgDist.textContent !== gTxt) dom.tgDist.textContent = gTxt;
+  } else if (!dom.targetGuide.classList.contains('hidden')) {
+    dom.targetGuide.classList.add('hidden');
   }
 
   if (!G.scope) return;
@@ -1849,9 +2182,17 @@ function loop(now) {
       tickCutin(now);
       if (G.screen === 'playing') { renderGame(now); syncDynamicDom(now); }
     } else {
+      const t0 = performance.now();
       if (!G.paused) update(dt, now);
+      const t1 = performance.now();
       renderGame(now);
+      const t2 = performance.now();
       syncDynamicDom(now);
+      const t3 = performance.now();
+      G.cpuMs = G.cpuMs || { upd: 0, ren: 0, dom: 0 };
+      G.cpuMs.upd = G.cpuMs.upd * 0.92 + (t1 - t0) * 0.08;
+      G.cpuMs.ren = G.cpuMs.ren * 0.92 + (t2 - t1) * 0.08;
+      G.cpuMs.dom = G.cpuMs.dom * 0.92 + (t3 - t2) * 0.08;
     }
   }
   requestAnimationFrame(loop);
@@ -2116,21 +2457,30 @@ function bindUi() {
   dom.joystick.addEventListener('pointercancel', endJoy);
   dom.joystick.addEventListener('lostpointercapture', endJoy);
 
-  // Look drag (anywhere on the view / app that is not a control or screen)
+  // Look drag: swipe anywhere over the 3D view (not buttons / joystick / modals)
+  // → smooth horizontal camera rotation. Works in normal view and in scope.
   let lookId = null, lastX = 0, lastY = 0;
+  const LOOK_EXCLUDE = 'button, select, input, #joystick, .action-cluster, .screen, #hud, #cutin, #codexModal, .radar-box';
   dom.app.addEventListener('pointerdown', (e) => {
     if (G.screen !== 'playing' || G.paused || G.cutin) return;
     if (!dom.codexModal.classList.contains('hidden')) return;
-    if (e.target.closest('button, select, input, #joystick, .action-cluster, .screen, #hud, #cutin, #codexModal')) return;
+    if (e.target && e.target.closest && e.target.closest(LOOK_EXCLUDE)) return;
     lookId = e.pointerId; lastX = e.clientX; lastY = e.clientY;
     try { dom.app.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    G.lookDrags++;
+    if (e.cancelable) e.preventDefault();
   });
   window.addEventListener('pointermove', (e) => {
     if (lookId === null || e.pointerId !== lookId) return;
     const dx = e.clientX - lastX;
     lastX = e.clientX; lastY = e.clientY;
-    const sensK = (0.0038) * (settings.sens / 5) * (G.scope ? 0.55 : 1);
+    if (!dx) return;
+    // sens 5: a 390px full-width swipe ≈ 105° (scope 0.82× ≈ 86°)
+    const sensK = 0.0047 * (settings.sens / 5) * (G.scope ? 0.82 : 1);
     G.angle += dx * sensK;
+    G.swipeTurnRad += dx * sensK;
+    G.lookDragPx += Math.abs(dx);
+    if (e.cancelable) e.preventDefault();
   });
   const endLook = (e) => {
     if (lookId !== null && (e.pointerId === undefined || e.pointerId === lookId)) lookId = null;
@@ -2240,11 +2590,16 @@ function debugFaceSpot(idx) {
 
 function installDebugApi() {
   window.__midnight50 = {
-    version: '0.2.0',
+    version: '0.3.0',
     spots: SPOTS,
     furniture: FURNITURE,
     areas: AREAS,
-    config: { CLOCK_BASE_TOTAL_SECONDS, CLOCK_SPEEDS, DIFFICULTIES, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, PLAYER_RADIUS, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE },
+    config: {
+      CLOCK_BASE_TOTAL_SECONDS, CLOCK_SPEEDS, DIFFICULTIES, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, PLAYER_RADIUS,
+      MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE,
+      BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE,
+      LOCK_ACQ_MULT, LOCK_GRACE_SEC,
+    },
     get ghosts() { return G.ghosts; },
     getState() {
       return {
@@ -2280,6 +2635,17 @@ function installDebugApi() {
         suctionRaw: G.suctionRaw,
         suctionWarn: G.suctionWarn,
         lockState: G.lockedGhost ? (G.suctionHeld ? 'sucking' : 'locked') : 'none',
+        lockGrace: G.lockGrace,
+        guide: G.guide ? { ...G.guide } : null,
+        emfMarkers: G.emfMarkers.map((m) => ({ kind: m.kind, d: +m.d.toFixed(2), reaction: +m.reaction.toFixed(2), z: +m.z.toFixed(2), furnIdx: m.furnIdx, spotIdx: m.spotIdx, ghostIdx: m.ghostIdx })),
+        radar: G.radarInfo ? { floor: G.radarInfo.floor, drawn: G.radarInfo.drawn, blips: G.radarInfo.blips, hintHere: G.radarInfo.hintHere, hintOtherFloor: G.radarInfo.hintOtherFloor, cssW: G.radarInfo.cssW, cssH: G.radarInfo.cssH } : null,
+        furnKMin: G.furnK.length ? Math.min(...G.furnK) : 1,
+        furnScaled: G.furnK.filter((k) => k < 0.999).length,
+        lookDrags: G.lookDrags,
+        lookDragPx: +G.lookDragPx.toFixed(1),
+        swipeTurnRad: +G.swipeTurnRad.toFixed(3),
+        debugHideFurniture: G.debugHideFurniture,
+        cpuMs: G.cpuMs ? { upd: +G.cpuMs.upd.toFixed(2), ren: +G.cpuMs.ren.toFixed(2), dom: +G.cpuMs.dom.toFixed(2) } : null,
         cutin: !!G.cutin,
         cutinGhost: G.cutin ? G.cutin.ghostIdx : null,
         cutinRemaining: G.cutin ? Math.max(0, G.cutin.until - performance.now()) : 0,
@@ -2397,6 +2763,7 @@ function installDebugApi() {
       setTimeScale(v) { G.debugTimeScale = v; },
       pause(b) { G.paused = !!b; },
       freezeGhosts(b) { G.debugFreezeGhosts = !!b; },
+      hideFurniture(b) { G.debugHideFurniture = !!b; },
       grantHints(n) { G.hints = clamp(n, 0, MAX_HINTS); updateHud(); },
       setSuction(on) { G.suctionKey = !!on; },
       dismissCutin() { closeCutin(); },

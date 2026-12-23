@@ -8,19 +8,31 @@
 
 import { FLOORS, MAP_W, MAP_H, WALL_MAT, AREAS } from './maps.js';
 import { clamp } from './utils.js';
+import { MATS, MAT_META } from './furn3d.js';
 
-export const BASE_PLANE = 0.66;   // tan(hfov/2) normal view (~66.8 deg)
-export const SCOPE_PLANE = 0.30;  // scope view (~33.4 deg)
+// ---- v0.3 camera FOV: portrait-tuned wide view ----
+// plane scale = tan(hfov/2). 0.92 gives a ~85° horizontal sweep on a 390x844
+// phone (was 0.66 / 66.8°, which felt like binoculars in narrow rooms).
+export const BASE_PLANE = 0.92;         // portrait normal view (~85.2°)
+export const LANDSCAPE_PLANE = 0.86;    // PC / landscape view (~81.4°)
+export const SCOPE_PLANE = 0.58;        // scope view (~60.2°, was 0.30 / 33.4°)
 export const SCOPE_ZOOM = BASE_PLANE / SCOPE_PLANE;
+export const PORTRAIT_ZOOM = 0.86;      // vertical relief factor in portrait (more of the room fits)
 
 // ---- near-camera safety clamps (fixes "camera crushed into screen") ----
 // Wall columns can never be closer than this, so a wall pressed against the lens
 // cannot stretch a single texel column across the whole screen.
-export const MIN_WALL_DIST = 0.22;
-// Billboard sprites (ghosts / furniture) never draw closer than this transformY
+export const MIN_WALL_DIST = 0.30;
+// Billboard sprites (ghosts / markers) never draw closer than this transformY
 // nor larger than this multiple of the internal screen height.
 export const SPRITE_MIN_DIST = 0.35;
 export const MAX_SPRITE_SCALE = 1.12;
+// 3D furniture: a piece close to the camera is softly shrunk around its
+// footprint so a sink / column never fills the whole screen (fraction of the
+// screen width / height that one furniture piece may cover).
+export const MAX_FURN_SCREEN_W = 0.76;
+export const MAX_FURN_SCREEN_H = 1.02;
+export const FURN_MIN_SCALE = 0.26;
 
 /* --------------------------- ROOM PALETTES ------------------------------ */
 // ambient: RGB multiplier added to the lit texture; fog: far-haze RGB add;
@@ -91,6 +103,7 @@ export class Renderer {
     this.img = null;
     this.buf32 = null;
     this.zBuf = null;
+    this.depthBuf = null;
     this.wallTop = null;
     this.wallBot = null;
     this.cone = null;
@@ -157,12 +170,13 @@ export class Renderer {
     this.img = this.lowCtx.createImageData(rw, rh);
     this.buf32 = new Uint32Array(this.img.data.buffer);
     this.zBuf = new Float32Array(rw);
+    this.depthBuf = new Float32Array(rw * rh);
     this.wallTop = new Int16Array(rw);
     this.wallBot = new Int16Array(rw);
     this.cone = new Float32Array(rw);
   }
 
-  render(cam, textures, sprites) {
+  render(cam, textures, sprites, furniture) {
     const rw = this.rw, rh = this.rh;
     const out = this.buf32;
     const zBuf = this.zBuf;
@@ -176,9 +190,10 @@ export class Renderer {
     const dirX = Math.cos(cam.angle), dirY = Math.sin(cam.angle);
     const scope = !!cam.scope;
     const landscape = this.cssW / this.cssH > 1.35;
-    const basePlane = landscape ? 0.56 : BASE_PLANE;
+    const basePlane = landscape ? LANDSCAPE_PLANE : BASE_PLANE;
+    const viewZoom = landscape ? 1.0 : PORTRAIT_ZOOM;
     const fovTan = scope ? SCOPE_PLANE : basePlane;
-    const zoom = scope ? basePlane / SCOPE_PLANE : 1;
+    const zoom = (scope ? basePlane / SCOPE_PLANE : 1) * viewZoom;
     const planeX = -dirY * fovTan, planeY = dirX * fovTan;
     const bob = cam.bob || 0;
     const shakeY = cam.shakeY || 0;
@@ -325,6 +340,14 @@ export class Renderer {
       }
     }
 
+    // ---- per-pixel depth buffer: start with the wall depth of each column ----
+    // (row-major fill → sequential writes, cache-friendly)
+    const dBuf = this.depthBuf;
+    for (let y = 0; y < rh; y++) {
+      const base = y * rw;
+      for (let x = 0; x < rw; x++) dBuf[base + x] = zBuf[x];
+    }
+
     // ------------------------- FLOOR & CEILING ---------------------------
     const rayDirX0 = dirX - planeX, rayDirY0 = dirY - planeY;
     const rayDirX1 = dirX + planeX, rayDirY1 = dirY + planeY;
@@ -426,6 +449,17 @@ export class Renderer {
       }
     }
 
+    // ------------------------- 3D FURNITURE -----------------------------
+    // True axis-aligned box furniture (procedural materials, per-pixel depth).
+    const furnStats = { drawn: 0, pixels: 0, minK: 1 };
+    if (furniture && furniture.length) {
+      this._renderFurniture(furniture, {
+        floor: cam.floor, rw, rh, posX, posY, dirX, dirY, planeX, planeY, fovTan, zoom, horizon, out, zBuf, dBuf,
+        coneArr, zK, camZone, palGrid, ambK, flashPow, attA, attB, fogStart, fogRange, fogMixMax, fogScale,
+        flicker, scope, LUT, FR, FG, FB, furnStats, camHeat: cam.furnK || null,
+      });
+    }
+
     // --------------------------- SPRITES --------------------------------
     const invDet = 1 / (planeX * dirY - dirX * planeY);
     let maxSpriteScale = 0;
@@ -485,6 +519,7 @@ export class Renderer {
             if (zBuf[x] < tY - 0.04) continue;
             let idx = y0 * rw + x;
             for (let y = y0; y <= y1; y++, idx += rw) {
+              if (dBuf[idx] < tY - 0.04) continue;
               const vD = (y + 0.5 - top) / effH;
               let vf, uf;
               if (wk > 0.01) {
@@ -550,6 +585,7 @@ export class Renderer {
           if (u < 0) u = 0; else if (u >= sw) u = sw - 1;
           let idx = y0 * rw + x;
           for (let y = y0; y <= y1; y++, idx += rw) {
+            if (dBuf[idx] < tY - 0.04) continue;
             let v = (((y + 0.5 - top) / hPx) * sh) | 0;
             if (v < 0) v = 0; else if (v >= sh) v = sh - 1;
             const si = (v * sw + u) * 4;
@@ -573,7 +609,11 @@ export class Renderer {
     }
 
     // ----------------------------- BLIT ---------------------------------
-    this.stats = { minPerp, maxSpriteScale, rw, rh };
+    this.stats = {
+      minPerp, maxSpriteScale, rw, rh,
+      plane: fovTan, zoom, basePlane, viewZoom, scope,
+      furnDrawn: furnStats.drawn, furnPixels: furnStats.pixels, minFurnK: furnStats.minK,
+    };
     this.lowCtx.putImageData(this.img, 0, 0);
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -628,7 +668,7 @@ export class Renderer {
     // -------------------------- ATMOSPHERE ------------------------------
     this.drawAtmosphere(ctx, cam, camZone, time, scope, floorMats, grid);
 
-    this.cam = { floor: cam.floor, x: posX, y: posY, angle: cam.angle, dirX, dirY, planeX, planeY, zoom, horizon, scope, rw, rh };
+    this.cam = { floor: cam.floor, x: posX, y: posY, angle: cam.angle, dirX, dirY, planeX, planeY, zoom, horizon, scope, rw, rh, planeLen: fovTan };
   }
 
   /* Screen-space air: dust motes (amber in kitchen, cold in bath), steam
@@ -654,7 +694,8 @@ export class Renderer {
       }
       if (bestD < 9 && Math.abs(bestAng) < 1.25 && bestD > 0.4) {
         const k = clamp(1.18 - bestD / 8, 0, 1) * clamp(1 - Math.abs(bestAng) / 1.25, 0, 1);
-        const bx = W * 0.5 + Math.tan(bestAng) * (W * 0.5 / BASE_PLANE);
+        const planeLen = cPlaneLen(cam);
+        const bx = W * 0.5 + Math.tan(bestAng) * (W * 0.5 / planeLen);
         ctx.globalCompositeOperation = 'lighter';
         for (let i = 0; i < 3; i++) {
           const sway = Math.sin(t * 0.23 + i * 1.7) * W * 0.03;
@@ -723,21 +764,311 @@ export class Renderer {
     const relX = wx - c.x, relY = wy - c.y;
     const invDet = 1 / (c.planeX * c.dirY - c.dirX * c.planeY);
     const tx = invDet * (c.dirY * relX - c.dirX * relY);
-    const ty = Math.max(SPRITE_MIN_DIST, invDet * (-c.planeY * relX + c.planeX * relY));
-    if (invDet * (-c.planeY * relX + c.planeX * relY) < 0.02) return { visible: false };
+    const rawTy = invDet * (-c.planeY * relX + c.planeX * relY);
+    const ty = Math.max(SPRITE_MIN_DIST, rawTy);
+    if (rawTy < 0.02) return { visible: false };
     const cxN = (this.rw / 2) * (1 + tx / ty);
     const unit = (this.rh * c.zoom) / ty;
     const yPx = c.horizon + unit * (0.5 - z);
     const col = Math.max(0, Math.min(this.rw - 1, Math.floor(cxN)));
-    const occluded = this.zBuf[col] < ty - 0.05;
+    const row = Math.max(0, Math.min(this.rh - 1, Math.floor(yPx)));
+    const occluded = this.depthBuf
+      ? this.depthBuf[row * this.rw + col] < rawTy - 0.05
+      : this.zBuf[col] < ty - 0.05;
     return {
       visible: cxN >= 0 && cxN < this.rw,
       sx: (cxN / this.rw) * this.cssW,
       sy: (yPx / this.rh) * this.cssH,
-      dist: ty,
+      dist: rawTy,
+      depth: rawTy,
       occluded,
       unitCss: unit * (this.cssH / this.rh),
       onScreen: cxN >= 0 && cxN < this.rw,
     };
   }
+
+  /* ===================== TRUE 3D FURNITURE RENDERING ======================
+     Axis-aligned boxes drawn face by face into the pixel buffer with the
+     per-pixel depth buffer: walls/floor are already in `out`; every box face
+     pixel is depth-tested against `dBuf` (wall depth or nearer box) and writes
+     its depth back, so ghosts/sprites behind a furniture box are occluded too. */
+  _renderFurniture(furniture, e) {
+    const { rw, rh, posX, posY, dirX, dirY, planeX, planeY, fovTan, zoom, horizon, out, zBuf, dBuf } = e;
+    const { coneArr, zK, camZone, palGrid, ambK, flashPow, attA, attB, fogStart, fogRange, fogMixMax, fogScale, flicker, scope, LUT, FR, FG, FB, furnStats } = e;
+    const rayDirX0 = dirX - planeX, rayDirY0 = dirY - planeY;
+    const rayDirX1 = dirX + planeX, rayDirY1 = dirY + planeY;
+    const invRW = 1 / rw;
+    const scopeF = scope ? 1 : 0;
+    const camHeat = e.camHeat;
+
+    for (let fi = 0; fi < furniture.length; fi++) {
+      const f = furniture[fi];
+      if (f.floor !== e.floor) continue;
+      const B = f.aabb;
+      if (!B) continue;
+      // quick reject: distance from camera to AABB
+      const nx = Math.max(B.x0, Math.min(posX, B.x1));
+      const ny = Math.max(B.y0, Math.min(posY, B.y1));
+      const nearD = Math.hypot(posX - nx, posY - ny);
+      if (nearD > 15.5) continue;
+      // is the whole piece behind the camera?
+      const rx = (B.x0 + B.x1) * 0.5 - posX, ry = (B.y0 + B.y1) * 0.5 - posY;
+      const fwd = rx * dirX + ry * dirY;
+      if (fwd < -Math.max(B.x1 - B.x0, B.y1 - B.y0) - 0.5) continue;
+
+      // per-frame view scale (distance-based, stable near the camera): a
+      // furniture piece close to the lens is softly shrunk around its footprint
+      // so a sink / bookshelf never fills the whole screen.
+      const dmin = Math.max(0.14, nearD);
+      const halfDiag = Math.max(B.x1 - B.x0, B.y1 - B.y0) * 0.5 * 1.4142;
+      const hFrac = (B.zTop * zoom) / dmin;
+      const wFrac = halfDiag / (dmin * fovTan);
+      let k = 1;
+      if (hFrac > 1e-4) k = Math.min(k, MAX_FURN_SCREEN_H / hFrac);
+      if (wFrac > 1e-4) k = Math.min(k, MAX_FURN_SCREEN_W / wFrac);
+      k = clamp(k, FURN_MIN_SCALE, 1);
+      if (camHeat) camHeat[fi] = k;
+      if (k < furnStats.minK) furnStats.minK = k;
+      furnStats.drawn++;
+
+      const cx = (B.x0 + B.x1) * 0.5, cy = (B.y0 + B.y1) * 0.5;
+      const sx0 = cx + (B.x0 - cx) * k, sx1 = cx + (B.x1 - cx) * k;
+      const sy0 = cy + (B.y0 - cy) * k, sy1 = cy + (B.y1 - cy) * k;
+      const szTop = B.zTop * k;
+      const pal = ZONE_PAL[camZone];
+      const amb = ambK * zK[camZone];
+      const fogR = pal.fog;
+
+      for (let bi = 0; bi < f.boxes.length; bi++) {
+        const bx = f.boxes[bi];
+        const x0 = cx + (bx.x0 - cx) * k, x1 = cx + (bx.x1 - cx) * k;
+        const y0 = cy + (bx.y0 - cy) * k, y1 = cy + (bx.y1 - cy) * k;
+        const z0 = bx.z0 * k, z1 = bx.z1 * k;
+        if (x1 < x0 || y1 < y0) continue;
+
+        // ---- faces on x = const (west x0 / east x1) ----
+        if (posX < x0) this._furnFaceX(x0, y0, y1, z0, z1, bx.mx, 1.0, e, pal, amb, fogR);
+        if (posX > x1) this._furnFaceX(x1, y0, y1, z0, z1, bx.mx, 1.0, e, pal, amb, fogR);
+        // ---- faces on y = const (north y0 / south y1) ----
+        if (posY < y0) this._furnFaceY(y0, x0, x1, z0, z1, bx.my, 0.74, e, pal, amb, fogR);
+        if (posY > y1) this._furnFaceY(y1, x0, x1, z0, z1, bx.my, 0.74, e, pal, amb, fogR);
+        // ---- top face (only when below eye level 0.5) ----
+        if (z1 < 0.5) this._furnFaceTop(z1, x0, x1, y0, y1, bx.mt, e, pal, amb, fogR);
+      }
+    }
+  }
+
+  _furnFaceX(c, y0, y1, z0, z1, matId, shade, e, pal, amb, fogR) {
+    const { rw, rh, posX, posY, dirX, dirY, planeX, planeY, fovTan, zoom, horizon, out, zBuf, dBuf, coneArr, flicker, scope, LUT, FR, FG, FB, furnStats } = e;
+    if (!matId) return;
+    const tex = MATS[matId] || MATS.wood;
+    const meta = MAT_META[matId] || MAT_META.wood;
+    const invSu = TS_ / meta.su, invSv = TS_ / meta.sv;
+    // screen x range from the two horizontal extents
+    let ax = (y0 - posY), bx2 = (y1 - posY);
+    let zx = c - posX;
+    const da = zx * dirX + ax * dirY, db = zx * dirX + bx2 * dirY;
+    if (da <= 0.05 && db <= 0.05) return;
+    let minSx = 1e9, maxSx = -1e9;
+    for (const [yy, dd] of [[y0, da], [y1, db]]) {
+      const D = Math.max(0.08, dd);
+      const lat = zx * (-dirY * fovTan) + (yy - posY) * (dirX * fovTan);
+      const sx = (rw / 2) * (1 + lat / fovTan / (D * fovTan));
+      if (sx < minSx) minSx = sx; if (sx > maxSx) maxSx = sx;
+    }
+    if (da <= 0.05 || db <= 0.05) { minSx = 0; maxSx = rw - 1; }
+    let xa = Math.max(0, Math.floor(minSx) - 1), xb = Math.min(rw - 1, Math.ceil(maxSx) + 1);
+    if (xb < xa) return;
+    const colX = c;
+    for (let x = xa; x <= xb; x++) {
+      const cameraX = (2 * x) / rw - 1;
+      const rayDirX = dirX + planeX * cameraX;
+      const rayDirY = dirY + planeY * cameraX;
+      if (Math.abs(rayDirX) < 1e-7) continue;
+      const perp = (colX - posX) / rayDirX;
+      if (perp <= 0.04 || perp > 20) continue;
+      if (perp >= zBuf[x] - 0.001) continue;
+      const hitY = posY + perp * rayDirY;
+      if (hitY < y0 || hitY > y1) continue;
+      const unit = (rh * zoom) / perp;
+      const fTop = horizon + unit * (0.5 - z1);
+      const fBot = horizon + unit * (0.5 - z0);
+      const yi0 = Math.max(0, Math.ceil(fTop));
+      const yi1 = Math.min(rh - 1, Math.floor(fBot));
+      if (yi1 < yi0) continue;
+      const att = 1 / (1 + e.attA * perp + e.attB * perp * perp);
+      const lit = e.flashPow * coneArr[x] * att * flicker;
+      const lr = (amb * pal.amb[0] + lit * FR * shade);
+      const lg = (amb * pal.amb[1] + lit * FG * shade);
+      const lb = (amb * pal.amb[2] + lit * FB * shade);
+      let fogOut = clamp((perp - e.fogStart) / e.fogRange, 0, 1) * e.fogMixMax; fogOut *= e.fogScale;
+      const orG = fogR[0] * fogOut, ogG = fogR[1] * fogOut, obG = fogR[2] * fogOut;
+      const tu = ((hitY * invSu) | 0) & 31;
+      const texU = tu;
+      let z = 0.5 - (yi0 + 0.5 - horizon) / unit;
+      const dz = 1 / unit;
+      let idx = yi0 * rw + x;
+      if (scope) {
+        for (let y = yi0; y <= yi1; y++, idx += rw, z -= dz) {
+          if (perp >= dBuf[idx]) continue;
+          const ti = ((((z * invSv) | 0) & 31) * TS_ + texU) * 3;
+          let rr = tex[ti] * lr + orG, gg = tex[ti + 1] * lg + ogG, bb = tex[ti + 2] * lb + obG;
+          let L = (rr * 0.26 + gg * 0.58 + bb * 0.16) * (1 / 255); if (L > 1) L = 1;
+          const li = ((L * 63 + 0.5) | 0) * 3;
+          out[idx] = 0xff000000 | (LUT[li + 2] << 16) | (LUT[li + 1] << 8) | LUT[li];
+          dBuf[idx] = perp; furnStats.pixels++;
+        }
+      } else {
+        for (let y = yi0; y <= yi1; y++, idx += rw, z -= dz) {
+          if (perp >= dBuf[idx]) continue;
+          const ti = ((((z * invSv) | 0) & 31) * TS_ + texU) * 3;
+          let rr = tex[ti] * lr + orG, gg = tex[ti + 1] * lg + ogG, bb = tex[ti + 2] * lb + obG;
+          if (rr > 255) rr = 255; if (gg > 255) gg = 255; if (bb > 255) bb = 255;
+          out[idx] = 0xff000000 | ((bb | 0) << 16) | ((gg | 0) << 8) | (rr | 0);
+          dBuf[idx] = perp; furnStats.pixels++;
+        }
+      }
+    }
+  }
+
+  _furnFaceY(c, x0, x1, z0, z1, matId, shade, e, pal, amb, fogR) {
+    const { rw, rh, posX, posY, dirX, dirY, planeX, planeY, fovTan, zoom, horizon, out, zBuf, dBuf, coneArr, flicker, scope, LUT, FR, FG, FB, furnStats } = e;
+    if (!matId) return;
+    const tex = MATS[matId] || MATS.wood;
+    const meta = MAT_META[matId] || MAT_META.wood;
+    const invSu = TS_ / meta.su, invSv = TS_ / meta.sv;
+    const zy = c - posY;
+    const da = (x0 - posX) * dirX + zy * dirY, db = (x1 - posX) * dirX + zy * dirY;
+    if (da <= 0.05 && db <= 0.05) return;
+    let minSx = 1e9, maxSx = -1e9;
+    for (const [xx, dd] of [[x0, da], [x1, db]]) {
+      const D = Math.max(0.08, dd);
+      const lat = (xx - posX) * (-dirY * fovTan) + zy * (dirX * fovTan);
+      const sx = (rw / 2) * (1 + lat / fovTan / (D * fovTan));
+      if (sx < minSx) minSx = sx; if (sx > maxSx) maxSx = sx;
+    }
+    if (da <= 0.05 || db <= 0.05) { minSx = 0; maxSx = rw - 1; }
+    const xa = Math.max(0, Math.floor(minSx) - 1), xb = Math.min(rw - 1, Math.ceil(maxSx) + 1);
+    if (xb < xa) return;
+    for (let x = xa; x <= xb; x++) {
+      const cameraX = (2 * x) / rw - 1;
+      const rayDirX = dirX + planeX * cameraX;
+      const rayDirY = dirY + planeY * cameraX;
+      if (Math.abs(rayDirY) < 1e-7) continue;
+      const perp = (c - posY) / rayDirY;
+      if (perp <= 0.04 || perp > 20) continue;
+      if (perp >= zBuf[x] - 0.001) continue;
+      const hitX = posX + perp * rayDirX;
+      if (hitX < x0 || hitX > x1) continue;
+      const unit = (rh * zoom) / perp;
+      const fTop = horizon + unit * (0.5 - z1);
+      const fBot = horizon + unit * (0.5 - z0);
+      const yi0 = Math.max(0, Math.ceil(fTop));
+      const yi1 = Math.min(rh - 1, Math.floor(fBot));
+      if (yi1 < yi0) continue;
+      const att = 1 / (1 + e.attA * perp + e.attB * perp * perp);
+      const lit = e.flashPow * coneArr[x] * att * flicker;
+      const lr = (amb * pal.amb[0] + lit * FR * shade);
+      const lg = (amb * pal.amb[1] + lit * FG * shade);
+      const lb = (amb * pal.amb[2] + lit * FB * shade);
+      let fogOut = clamp((perp - e.fogStart) / e.fogRange, 0, 1) * e.fogMixMax; fogOut *= e.fogScale;
+      const orG = fogR[0] * fogOut, ogG = fogR[1] * fogOut, obG = fogR[2] * fogOut;
+      const texU = ((hitX * invSu) | 0) & 31;
+      let z = 0.5 - (yi0 + 0.5 - horizon) / unit;
+      const dz = 1 / unit;
+      let idx = yi0 * rw + x;
+      if (scope) {
+        for (let y = yi0; y <= yi1; y++, idx += rw, z -= dz) {
+          if (perp >= dBuf[idx]) continue;
+          const ti = ((((z * invSv) | 0) & 31) * TS_ + texU) * 3;
+          let rr = tex[ti] * lr + orG, gg = tex[ti + 1] * lg + ogG, bb = tex[ti + 2] * lb + obG;
+          let L = (rr * 0.26 + gg * 0.58 + bb * 0.16) * (1 / 255); if (L > 1) L = 1;
+          const li = ((L * 63 + 0.5) | 0) * 3;
+          out[idx] = 0xff000000 | (LUT[li + 2] << 16) | (LUT[li + 1] << 8) | LUT[li];
+          dBuf[idx] = perp; furnStats.pixels++;
+        }
+      } else {
+        for (let y = yi0; y <= yi1; y++, idx += rw, z -= dz) {
+          if (perp >= dBuf[idx]) continue;
+          const ti = ((((z * invSv) | 0) & 31) * TS_ + texU) * 3;
+          let rr = tex[ti] * lr + orG, gg = tex[ti + 1] * lg + ogG, bb = tex[ti + 2] * lb + obG;
+          if (rr > 255) rr = 255; if (gg > 255) gg = 255; if (bb > 255) bb = 255;
+          out[idx] = 0xff000000 | ((bb | 0) << 16) | ((gg | 0) << 8) | (rr | 0);
+          dBuf[idx] = perp; furnStats.pixels++;
+        }
+      }
+    }
+  }
+
+  _furnFaceTop(c, x0, x1, y0, y1, matId, e, pal, amb, fogR) {
+    const { rw, rh, posX, posY, dirX, dirY, planeX, planeY, fovTan, zoom, horizon, out, dBuf, coneArr, flicker, scope, LUT, FR, FG, FB, furnStats } = e;
+    if (!matId) return;
+    const tex = MATS[matId] || MATS.wood;
+    const meta = MAT_META[matId] || MAT_META.wood;
+    const invSu = TS_ / meta.su, invSv = TS_ / meta.sv;
+    const rayDirX0 = dirX - planeX, rayDirY0 = dirY - planeY;
+    const rayDirX1 = dirX + planeX, rayDirY1 = dirY + planeY;
+    // row range from the 4 corners + column range (bounding box of the top face)
+    let rMin = rh, rMax = -1, cMin = rw, cMax = -1, fullW = false;
+    for (let ci = 0; ci < 4; ci++) {
+      const wx = ci & 1 ? x1 : x0, wy = ci & 2 ? y1 : y0;
+      const dx = wx - posX, dy = wy - posY;
+      const D = dx * dirX + dy * dirY;
+      if (D <= 0.08) { rMin = Math.floor(horizon) + 1; rMax = rh - 1; fullW = true; break; }
+      const unit = (rh * zoom) / D;
+      const yy = horizon + unit * (0.5 - c);
+      if (yy < rMin) rMin = yy; if (yy > rMax) rMax = yy;
+      const latU = dx * (-dirY) + dy * dirX;
+      const sxx = (rw / 2) * (1 + latU / (D * fovTan));
+      if (sxx < cMin) cMin = sxx; if (sxx > cMax) cMax = sxx;
+    }
+    const ra = Math.max(Math.max(0, Math.floor(horizon) + 1), Math.floor(rMin) - 1);
+    const rb = Math.min(rh - 1, Math.ceil(rMax) + 1);
+    if (rb < ra) return;
+    const xa = fullW ? 0 : Math.max(0, Math.floor(cMin) - 1);
+    const xb = fullW ? rw - 1 : Math.min(rw - 1, Math.ceil(cMax) + 1);
+    if (xb < xa) return;
+    const shade = 1.12;
+    for (let y = ra; y <= rb; y++) {
+      const dy = y + 0.5 - horizon;
+      if (dy <= 0.01) continue;
+      const depth = ((0.5 - c) * rh * zoom) / dy;
+      if (depth <= 0.05 || depth > 22) continue;
+      const stepX = (depth * (rayDirX1 - rayDirX0)) / rw;
+      const stepY = (depth * (rayDirY1 - rayDirY0)) / rw;
+      let fx = posX + depth * (rayDirX0 + (xa + 0.5) * (rayDirX1 - rayDirX0) / rw);
+      let fy = posY + depth * (rayDirY0 + (xa + 0.5) * (rayDirY1 - rayDirY0) / rw);
+      const att = 1 / (1 + e.attA * depth + e.attB * depth * depth);
+      let fogOut = clamp((depth - e.fogStart) / e.fogRange, 0, 1) * e.fogMixMax; fogOut *= e.fogScale;
+      const orG = fogR[0] * fogOut, ogG = fogR[1] * fogOut, obG = fogR[2] * fogOut;
+      let idx = y * rw + xa;
+      for (let x = xa; x <= xb; x++, fx += stepX, fy += stepY, idx++) {
+        if (fx < x0 || fx > x1 || fy < y0 || fy > y1) continue;
+        if (depth >= dBuf[idx]) continue;
+        const lit = e.flashPow * coneArr[x] * att * flicker;
+        const lr = (amb * pal.amb[0] + lit * FR * shade);
+        const lg = (amb * pal.amb[1] + lit * FG * shade);
+        const lb = (amb * pal.amb[2] + lit * FB * shade);
+        const texU = ((fx * invSu) | 0) & 31;
+        const texV = ((fy * invSv) | 0) & 31;
+        const ti = (texV * TS_ + texU) * 3;
+        let rr = tex[ti] * lr + orG, gg = tex[ti + 1] * lg + ogG, bb = tex[ti + 2] * lb + obG;
+        if (scope) {
+          let L = (rr * 0.26 + gg * 0.58 + bb * 0.16) * (1 / 255); if (L > 1) L = 1;
+          const li = ((L * 63 + 0.5) | 0) * 3;
+          out[idx] = 0xff000000 | (LUT[li + 2] << 16) | (LUT[li + 1] << 8) | LUT[li];
+        } else {
+          if (rr > 255) rr = 255; if (gg > 255) gg = 255; if (bb > 255) bb = 255;
+          out[idx] = 0xff000000 | ((bb | 0) << 16) | ((gg | 0) << 8) | (rr | 0);
+        }
+        dBuf[idx] = depth; furnStats.pixels++;
+      }
+    }
+  }
+}
+
+const TS_ = 32;
+function cPlaneLen(cam) {
+  const l = Math.hypot(cam.planeX || 0, cam.planeY || 0);
+  return l > 0.01 ? l : BASE_PLANE;
 }
