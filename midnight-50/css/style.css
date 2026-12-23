@@ -1136,3 +1136,9 @@ body.no-touch .scope-bottom { top: calc(46% + var(--scopeR) + 16px); }
 }
 .scope-sensor .sensor-arrow { font-size: 13px; }
 .scope-sensor .sensor-dist { font-size: .59rem; }
+
+/* Keep distance/status readable without overlapping the capture controls. */
+body.no-touch .scope-overlay .scope-right, .scope-overlay .scope-right { bottom: calc(var(--safe-b) + 185px); }
+@media (orientation: landscape) and (max-height: 480px) {
+  body.no-touch .scope-overlay .scope-right, .scope-overlay .scope-right { top: calc(var(--safe-t) + 116px); bottom: auto; width: 116px; }
+}
