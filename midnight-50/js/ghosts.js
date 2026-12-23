@@ -573,7 +573,7 @@ function drawFace(ink,spec,f) {
   for(let k=0;k<4;k++){
     const y=-ry*(.73-k*.085),w=rx*(.49+k*.055);
     c.beginPath();c.moveTo(-w,y);c.quadraticCurveTo(-rx*.1,y-ry*.06,w*.85,y+ry*.022);
-    c.strokeStyle=j%3===0?'rgba(140,15,25,0.7)':'rgba(20,21,25,.55)';c.lineWidth=.33;c.stroke();
+    c.strokeStyle=k%3===0?'rgba(140,15,25,0.7)':'rgba(20,21,25,.55)';c.lineWidth=.33;c.stroke();
   }
   for(const side of [-1,1]){
     for(let k=0;k<4;k++){
