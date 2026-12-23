@@ -2,6 +2,12 @@
 // verify: 1F = Bathroom / Kitchen / Living Room + Hall & Stairs,
 //        2F = Bedroom / Study / Kids' Room (Attic) + Hall & Stairs.
 
+import { FURNITURE } from './furniture.js';
+
+// Player body radius in tiles. Kept large enough that the camera can never
+// press right up against a wall / furniture billboard (0.28–0.35 target).
+export const PLAYER_RADIUS = 0.32;
+
 export const MAP_W = 30;
 export const MAP_H = 19;
 
@@ -232,15 +238,133 @@ export function hasLineOfSight(floor, x0, y0, x1, y1) {
   return true;
 }
 
-/** Collision test for a circular player body. */
-export function canStand(floor, x, y, radius = 0.24) {
-  const offsets = [
-    [radius, 0], [-radius, 0], [0, radius], [0, -radius],
-    [radius * 0.7, radius * 0.7], [-radius * 0.7, radius * 0.7],
-    [radius * 0.7, -radius * 0.7], [-radius * 0.7, -radius * 0.7],
-  ];
-  for (const [ox, oy] of offsets) {
-    if (!isWalkableWorld(floor, x + ox, y + oy)) return false;
+/** Collision test for a circular player body (walls + furniture).
+ *  Always enforces at least PLAYER_RADIUS (0.32 tiles) of clearance from
+ *  walls so the camera cannot sink into a wall face or a furniture sprite. */
+export function canStand(floor, x, y, radius = PLAYER_RADIUS) {
+  const r = Math.max(radius, PLAYER_RADIUS);
+  // 16-point ring + centre: a circular body that can never clip a corner.
+  // A tiny extra margin absorbs gaps between ring samples at wall corners.
+  const rw = r + 0.035;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    if (!isWalkableWorld(floor, x + Math.cos(a) * rw, y + Math.sin(a) * rw)) return false;
+  }
+  // Furniture colliders (circle vs circle).
+  for (const f of FURNITURE) {
+    if (f.floor !== floor) continue;
+    const dx = x - f.x, dy = y - f.y;
+    const minD = f.r + r;
+    if (dx * dx + dy * dy < minD * minD) return false;
   }
   return true;
 }
+
+/** Distance (tiles) from a world point to the nearest solid wall tile edge.
+ *  Used by QA to prove the player never gets closer than PLAYER_RADIUS. */
+export function wallDistance(floor, x, y) {
+  let best = Infinity;
+  const tx0 = Math.floor(x), ty0 = Math.floor(y);
+  for (let ty = ty0 - 2; ty <= ty0 + 2; ty++) {
+    for (let tx = tx0 - 2; tx <= tx0 + 2; tx++) {
+      if (isWalkable(floor, tx, ty)) continue;
+      const cx = Math.max(tx, Math.min(x, tx + 1));
+      const cy = Math.max(ty, Math.min(y, ty + 1));
+      const d = Math.hypot(x - cx, y - cy);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+/** Nearest furniture clearance (negative = overlapping the collider). */
+export function furnitureClearance(floor, x, y) {
+  let best = Infinity;
+  for (const f of FURNITURE) {
+    if (f.floor !== floor) continue;
+    const d = Math.hypot(x - f.x, y - f.y) - f.r;
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** BFS reachability on a fine grid using the real player collider.
+ *  Returns { reachableSpots, totalSpots, stairs, rooms } counts. */
+export function validateWorld(spots) {
+  const step = 0.2;
+  const out = { floors: {} };
+  for (const floor of [1, 2]) {
+    const gx = Math.ceil(MAP_W / step), gy = Math.ceil(MAP_H / step);
+    const seen = new Uint8Array(gx * gy);
+    const start = floor === 1 ? SPAWN_1F : STAIR_ARRIVAL;
+    const si = Math.floor(start.x / step), sj = Math.floor(start.y / step);
+    const q = [si + sj * gx];
+    seen[q[0]] = 1;
+    let reach = 0;
+    while (q.length) {
+      const cur = q.pop();
+      reach++;
+      const cx = cur % gx, cy = (cur / gx) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + dx, ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= gx || ny >= gy) continue;
+        const k = nx + ny * gx;
+        if (seen[k]) continue;
+        if (!canStand(floor, nx * step + step / 2, ny * step + step / 2)) continue;
+        seen[k] = 1; q.push(k);
+      }
+    }
+    const reachable = (x, y) => {
+      const i = Math.floor(x / step), j = Math.floor(y / step);
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const a = i + di, b = j + dj;
+        if (a < 0 || b < 0 || a >= gx || b >= gy) continue;
+        if (seen[a + b * gx]) return true;
+      }
+      return false;
+    };
+    // rooms: every walkable tile of every room must touch the reachable set
+    const roomTiles = {};
+    for (let ty = 0; ty < MAP_H; ty++) for (let tx = 0; tx < MAP_W; tx++) {
+      if (!isWalkable(floor, tx, ty)) continue;
+      const z = FLOORS[floor].zones[ty][tx];
+      if (!roomTiles[z]) roomTiles[z] = { total: 0, ok: 0 };
+      roomTiles[z].total++;
+      if (reachable(tx + 0.5, ty + 0.5)) roomTiles[z].ok++;
+    }
+    const stairsOk = STAIRS_TILES.every(([tx, ty]) => reachable(tx + 0.5, ty + 0.5));
+    const spotsOk = spots.filter((s) => s.floor === floor).filter((s) => reachable(s.x, s.y) || (() => {
+      // a spot point can sit inside the wall margin; check standable points around it
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * TAU_LOCAL;
+        if (reachable(s.x + Math.cos(a) * 0.8, s.y + Math.sin(a) * 0.8)) return true;
+      }
+      return false;
+    })()).length;
+    const furnOk = FURNITURE.filter((f) => f.floor === floor).filter((f) => {
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * TAU_LOCAL;
+        const d = f.r + PLAYER_RADIUS + 0.35;
+        if (reachable(f.x + Math.cos(a) * d, f.y + Math.sin(a) * d)) return true;
+      }
+      return false;
+    }).length;
+    out.floors[floor] = {
+      reachableCells: reach,
+      rooms: roomTiles,
+      stairsOk,
+      spotsOk,
+      spotsTotal: spots.filter((s) => s.floor === floor).length,
+      furnOk,
+      furnTotal: FURNITURE.filter((f) => f.floor === floor).length,
+    };
+  }
+  out.ok = [1, 2].every((fl) => {
+    const o = out.floors[fl];
+    return o.stairsOk && o.spotsOk === o.spotsTotal && o.furnOk === o.furnTotal &&
+      Object.values(o.rooms).every((r) => r.ok / r.total > 0.55);
+  });
+  return out;
+}
+
+const TAU_LOCAL = Math.PI * 2;

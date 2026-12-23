@@ -1,4 +1,4 @@
-# MIDNIGHT 50 — 1:00 → 4:00（Web v0.1 / プレイアブル試作）
+# MIDNIGHT 50 — 1:00 → 4:00（Web v0.2 / プレイアブル）
 
 2階建て・全6部屋＋ホールに潜む **50体のプロシージャル・ゴースト** を、
 スコープ付きゴーストバスター機で **午前1:00〜4:00** の間に封印するホラー／脱出 Web ゲーム。
@@ -8,6 +8,37 @@
 - **CC0 実音源 26 ファイル**（Kenney / OpenGameArt / HydeCo 配信）＋ Web Audio 合成のハイブリッド。詳細は [`audio/CREDITS.md`](audio/CREDITS.md)。
 - **12言語対応**：ja / en / ko / zh-CN / zh-TW / es / fr / de / pt / vi / id / th（タイトル・設定・遊び方・部屋名・難易度・時計モード。スポット名・ゴースト名は日英）。
 - **プレイ中の字幕・セリフなし**：ルール説明はタイトル／遊び方画面のみ。プレイ中は時計・カウンター・EMF 波形・レーダー等の計器とアイコンのみ（ヒント時は階・部屋・スポット名＋方向パルスの短い表示）。
+- **公開 URL（v0.2）**：https://signlinkjp.github.io/pazspin-game/midnight-50/ （iPhone Safari でそのままプレイ可能）
+
+## v0.2 改修（吸引の明確化・捕獲カットイン＆図鑑・全6部屋の家具・カメラ安全クランプ）
+
+### 1. 吸引タイミング・対象の明確化（「いつの間にか吸引してた」の根治）
+- **ロックオン固定**：スコープ内で照準に入ったゴーストにロックオン（ロック音＋レティクル琥珀点滅＋対象名＋「吸引を長押し」表示＋メーター0%）。吸引中は同じ対象を維持し、勝手に別のゴーストへ乗り換えません。
+- **明示操作のみ**：吸引は「ロックオン後に吸引ボタンを新しく押し直した時」から開始し、押している間だけゲージが上昇。ロック前から押していた分は無効（押し直しが必要）、ノーロックで押すと「先にロックオン」警告のみでゲージは溜まりません。裏での自動吸引はゼロ。
+- **吸い込まれる物理演出**：吸引中は対象がノズルへ引き寄せられ（描画位置が手前へ移動）・大きく震え・縦に伸び・縮小し、渦リング（3重）と螺旋モート、プラズマビーム、画面シェイク、吸引SEの音程上昇（ゲージ連動）が走ります。レティクルは「吸引中 ○○%」表示に変化。
+
+### 2. 「SEALED!」捕獲カットイン＆捕獲図鑑
+- 捕獲の瞬間、**1.35秒の SEALED! カットイン**（画面タップで即スキップ可、カットイン中は時計・ゴーストが一時停止して理不尽にしない）：
+  - 捕獲したその個体の実スプライトを高解像度キャンバスに描画（144×168〜176×252 のキャッシュ・フレームを拡大表示）
+  - **名前／系統（7アーキタイプ）／レア度（通常・希少・変異）／捕獲場所（例：1F リビング · サイドテーブル（奥）／バスタブ）／「○ / 50 体」カウンター**
+- **捕獲図鑑モーダル**：HUD の「📖 図鑑」チップ、またはポーズ（設定）画面の「📖 図鑑」ボタンからいつでも開閉。捕獲したゴーストをサムネイル一覧＋タップで詳細（拡大肖像・名前・系統・レア度・捕獲場所・特性）を表示。開いている間はゲーム一時停止。
+
+### 3. 全6部屋の昭和洋館家具＋「調べる／隠れる」
+- **34点のプロシージャル家具ビルボード（画像0枚・Canvas生成）＋床影**を全6部屋に配置：
+  - 1F 浴室：バスタブ（湯気・水面）、洗面台・鏡、シャンプー棚、洗濯カゴ
+  - 1F キッチン：冷蔵庫、ガスコンロ・調理台、食器棚、ダイニングテーブル、椅子×2
+  - 1F リビング：暖炉（炎・肖像画）、本棚、グランド時計、ソファ、ローテーブル
+  - 2F 寝室：ベッド、和洋タンス、鏡台、チェスト、衣装ケース、ナイトテーブル
+  - 2F 書斎：書斎デスク、書斎椅子、本棚×2、地球儀、金庫、木箱
+  - 2F 子ども部屋・物置：ベビーベッド、木馬、収納棚、おもちゃ箱、古いトランク、衣装ケース
+- **調べる（🔎）**：近づいて調べると家具が調査済みに（216スポットのカウンターとは別枠）。**ゴーストの気配がある家具は揺れる・光る・近づくと軋み音**が鳴り、調べるとゴーストが飛び出します（50体中、約16体が家具に潜伏）。
+- **隠れる（🫥）**：隠れられる家具を調査後にもう一度押すと隠れられ、**覗き穴風の円形視界**（peephole）になります。隠れ中はゴーストの奇襲・追跡対象にならず、**スコープを上げて観察可能**（その間の吸引は不可）。
+- **衝突・通路**：全家具に円形コライダー、プレイヤー半径 **0.32タイル＋余白0.035**（壁・家具とも実測 0.32〜0.36タイル以上）。BFSで階段・216スポット・全家具への到達を検証し、壁/家具への押し付け走行でも引っかかりなし。
+
+### 4. カメラ近接クランプ（「カメラが寄りすぎて画面が潰れる」対策）
+- **壁レイキャスト最小距離** `MIN_WALL_DIST = 0.22`：壁の縦1列が極端に引き伸ばされて画面が破綻するのを防止。
+- **スプライト近接クランプ** `SPRITE_MIN_DIST = 0.35`＋**最大描画スケール** `MAX_SPRITE_SCALE = 1.12`（画面高の1.12倍まで）：ゴーストや家具が目の前に来ても画面全体を単色/巨大ポリゴンで埋めません。
+- プレイヤー衝突を16点リング判定＋移動サブステップ（最大0.06タイル）に強化し、壁や家具へのめり込みを根絶。`renderStats.minPerp` / `renderStats.maxSpriteScale` を毎フレーム記録し、Playwright で実測検証。
 
 ## 起動方法
 
@@ -19,7 +50,7 @@ python3 -m http.server 8080
 # → http://localhost:8080/  （iPhone 実機は同一Wi-Fiで http://<PCのIP>:8080/ ）
 ```
 
-外部公開・GitHub リポジトリ作成はまだ行っていません（ローカル試作）。
+公開 URL：https://signlinkjp.github.io/pazspin-game/midnight-50/ （`signlinkjp/pazspin-game` の `gh-pages` ブランチ `/midnight-50/` に配置。既存 PAZSPIN ルートは無変更）。
 
 ## 操作
 
@@ -118,6 +149,7 @@ games/midnight-50/
 │   ├── config.js         ★ CLOCK_BASE_TOTAL_SECONDS / 難易度 / 時計速度 / 言語一覧
 │   ├── maps.js           2フロア（30×19）のコード生成マップ・エリア・階段・LOS
 │   ├── spots.js          216スポット生成（テーマ別アイテム・隠れスポット・depth）
+│   ├── furniture.js      全6部屋34点の家具データ＋プロシージャルCanvasスプライト（画像0枚）
 │   ├── textures.js       256×256 絵画的プロシージャル壁・床・天井テクスチャ（部屋別の素材・色温度）
 │   ├── ghosts.js         ゴースト生成・名前・スプライト・マーカー
 │   ├── raycaster.js      ゼロ画像レイキャスティング描画（バイリニア質感・部屋別ライティング・AO・二色分光グレード・吸引ワープ）
@@ -127,7 +159,7 @@ games/midnight-50/
 │   └── game.js           ゲーム進行・入力・HUD・画面遷移・デバッグAPI
 ├── audio/                26 MP3（約3.37MB）＋ CREDITS.md（音源一覧・ライセンス）
 ├── tests/
-│   ├── verify.py         Playwright 実動作検証（56項目＋シート生成）
+│   ├── verify.py         Playwright 実動作検証（93項目＋シート生成）
 │   ├── originality_sheet.py 新旧比較シート originality-before-vs-after.png の生成＋fps計測
 │   └── verify-report.json 直近の検証結果
 ├── package.json
@@ -146,18 +178,21 @@ LD_LIBRARY_PATH=/workspace/.browser-libs2/usr/lib/x86_64-linux-gnu:/workspace/.b
 - タイトル→開始→移動→階段（1F↔2F）→スポット調査→ゴースト出現→スコープ→ロックオン→吸引→捕獲→隠れる→ヒント（3→2→時間経過で+3）→2Fヒント→4:00 封印決壊→リトライ→50/50クリア→タイトル→スペイン語切替→12言語ループ→特大文字（EN/NIGHTMARE/×1.5）→PC（×2.0/EASY）。
 - 216 スポットのユニーク数、26 音源のデコード完了、コンソールエラー 0・ページ例外 0・失敗リクエスト 0 をアサート。
 - スクリーンショット出力：`downloads/midnight-50-preview/`（01〜06 の必須6枚＋日本語/英語/多言語/隠れ/クリア/PC/特大文字の追加ショット）。
+- v0.2 追加チェック（37項目）：家具の全6部屋配置・家具ゴースト／レア度、BFS到達性（階段・216スポット・全家具）、壁/家具への押し付け不変条件スイープ（約5,600パターン）、壁・家具への実走押し付け（通常/スコープ）、ゴースト密着時の描画スケール上限、ロックオン固定・自動吸引なし・押し直し要求・吸引中UI/SE、SEALED!カットイン（肖像・名前・系統・レア度・場所・カウンター・時計停止・タップスキップ・自動消滅）、図鑑モーダル（HUD/ポーズ/空状態）、家具調査でゴースト出現、家具隠れ（覗き穴・スコープ観察・吸引不可）、60fps近辺のフレーム計測。
+- v0.2 プレビュー：`downloads/midnight-50-v2-preview/`（①家具ありの部屋 ②吸引ロックオン中 ③捕獲カットイン ④捕獲図鑑）。
 
 ## デバッグ API・URL パラメータ
 
 - URL 例：`?seed=20261222&lang=en&diff=nightmare&clock=x15&text=xl&sound=0`
   - `diff` = easy/normal/hard/nightmare、`clock` = x1/x125/x15/x2、`text` = std/lg/xl、`sound=0` で消音起動。
 - コンソールから `window.__midnight50`：
-  - `getState()`（現在の状態）、`spots`（216件）、`ghosts`、`ghostInfo(idx)`、`spotInfo(idx)`
-  - `debug.teleport(floor,x,y,angle)`、`debug.faceSpot(idx)`、`debug.placeNear(ghostIdx,dist)`、`debug.aimAtGhost(idx)`、`debug.skipTo(hourFloat)`、`debug.setTimeScale(n)`、`debug.freezeGhosts(bool)`、`debug.grantHints(n)`、`debug.captureAll()`
+  - `getState()`（現在の状態・ロック/吸引/カットイン/隠れ/描画統計など）、`spots`（216件）、`furniture`（34件）、`ghosts`、`ghostInfo(idx)`、`spotInfo(idx)`
+  - `debug.teleport(floor,x,y,angle)`、`debug.faceSpot(idx)`、`debug.faceFurn(idx)`、`debug.placeNear(ghostIdx,dist)`、`debug.aimAtGhost(idx)`、`debug.skipTo(hourFloat)`、`debug.setTimeScale(n)`、`debug.freezeGhosts(bool)`、`debug.pause(bool)`、`debug.grantHints(n)`、`debug.captureNow(idx)`、`debug.dismissCutin()`、`debug.captureAll()`、`debug.worldCheck()`、`debug.canStand(floor,x,y,r)`、`debug.wallDistance(floor,x,y)`、`debug.furnClearance(floor,x,y)`、`debug.rendererStats()`
 
-## 既知の制限 / 次バージョン候補（v0.2 以降）
+## 既知の制限 / 次バージョン候補（v0.3 以降）
 
-- 家具・調度品は壁テクスチャ（書斎の本棚など）とスポットマーカーで表現。専用の 2.5D 家具スプライト／部屋ごとの固有オブジェクトを追加すると更に没入感UP。
+- 家具はビルボード（2.5Dスプライト）表現で、物理的な箱形状の遮蔽（家具越しのLOS遮断）は未実装（壁のみLOSを遮る）。
+- 家具の向きは画面正対固定（回転バリエーションなし）。
 - クリア画面専用のファンファーレ SE、ゴースト固有ボイス（周波数ごとの合成うなり）は今後追加可能。
 - 実機 iPhone Safari / Android Chrome での最終確認は未実施（Playwright Chromium モバイルエミュレーションのみ）。寸法・タッチ・AudioContext は iOS Safari 17 系を想定した API のみ使用。
 - 難易度 NIGHTMARE の再潜伏は「狙って吸引していない間」のみ発生（捕獲を理不尽に妨げないよう調整）。
@@ -166,4 +201,4 @@ LD_LIBRARY_PATH=/workspace/.browser-libs2/usr/lib/x86_64-linux-gnu:/workspace/.b
 
 - Audio：CC0 1.0 — Kenney（Impact / Interface / Digital / RPG / Sci-Fi Sounds）、OpenGameArt（congusbongus, Cleyton Kauffman, Technodono, Orcblood Finegold, bart）、配信 HydeCo EZ-CC0。詳細は [`audio/CREDITS.md`](audio/CREDITS.md)。
 - UI デザイン参考：OpenGame Game UI Database（https://opengame.io/gui）。画像・素材の同梱はなし。
-- 開発：T-maks（トモアキさん）Web プロトタイプ v0.1
+- 開発：T-maks（トモアキさん）Web v0.2

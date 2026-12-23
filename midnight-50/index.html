@@ -45,6 +45,9 @@
       <div class="chip chip-hint" id="chipHint" title="">
         <span class="chip-ico">💡</span><span class="chip-num" id="numHint">3</span>
       </div>
+      <button type="button" id="btnCodex" class="chip chip-codex" aria-label="Codex">
+        <span class="chip-ico">📖</span><span class="chip-num"><b id="numCodex">0</b>/<span id="numCodexTotal">50</span></span>
+      </button>
       <div class="chip chip-hidden" id="chipHidden" hidden>
         <span class="chip-ico">🙈</span><span class="chip-num">•••</span>
       </div>
@@ -149,6 +152,7 @@
         <circle id="lockRing" cx="50" cy="50" r="42" class="lock-ring-fg"/>
       </svg>
       <div class="lock-pct" id="lockPct">0%</div>
+      <div class="lock-hint" id="lockHint">HOLD ✴ ABSORB</div>
     </div>
     <div class="scope-bottom">
     </div>
@@ -268,6 +272,8 @@
         <div class="howto-item"><div class="howto-ico">🕹️</div><div><h3 data-i18n="howto.controls.t">操作</h3><p data-i18n="howto.controls.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">◎</div><div><h3 data-i18n="howto.scope.t">スコープと捕獲</h3><p data-i18n="howto.scope.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">🔎</div><div><h3 data-i18n="howto.hide.t">調べる・隠れる</h3><p data-i18n="howto.hide.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">🛋️</div><div><h3 data-i18n="howto.furn.t">家具の調査・隠れ場所</h3><p data-i18n="howto.furn.b"></p></div></div>
+        <div class="howto-item"><div class="howto-ico">📖</div><div><h3 data-i18n="howto.codex.t">捕獲カットインと図鑑</h3><p data-i18n="howto.codex.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">💡</div><div><h3 data-i18n="howto.hint.t">ヒント</h3><p data-i18n="howto.hint.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">🔔</div><div><h3 data-i18n="howto.time.t">時間切れ</h3><p data-i18n="howto.time.b"></p></div></div>
         <div class="howto-item"><div class="howto-ico">👻</div><div><h3 data-i18n="howto.diff.t">難易度</h3><p data-i18n="howto.diff.b"></p></div></div>
@@ -342,7 +348,52 @@
       </div>
 
       <div class="panel-actions">
+        <button id="btnSettingsCodex" class="btn-ghost slim" type="button" data-i18n="btn.codex">📖 図鑑</button>
         <button id="btnSettingsBack" class="btn-primary slim" type="button" data-i18n="set.back">戻る</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= CAPTURE CUT-IN (SEALED!) ======================= -->
+  <section id="cutin" class="cutin hidden" role="dialog" aria-modal="true">
+    <div class="cutin-rays" aria-hidden="true"></div>
+    <div class="cutin-card">
+      <div class="cutin-sealed" id="cutinSealed">SEALED!</div>
+      <div class="cutin-portrait-wrap">
+        <canvas id="cutinPortrait" width="600" height="600"></canvas>
+        <span class="cutin-scan" aria-hidden="true"></span>
+      </div>
+      <div class="cutin-name" id="cutinName">—</div>
+      <div class="cutin-badges">
+        <span class="cutin-badge rarity" id="cutinRarity">通常</span>
+        <span class="cutin-badge" id="cutinFamily">系統</span>
+      </div>
+      <div class="cutin-place" id="cutinPlace">1F 浴室 · バスタブ</div>
+      <div class="cutin-count" id="cutinCount">1 / 50</div>
+      <div class="cutin-skip" id="cutinSkip">TAP</div>
+    </div>
+  </section>
+
+  <!-- ======================= CAPTURE CODEX MODAL ======================= -->
+  <section id="codexModal" class="codex-modal hidden" role="dialog" aria-modal="true">
+    <div class="codex-card">
+      <div class="codex-head">
+        <h2 id="codexTitle" data-i18n="codex.title">捕獲図鑑</h2>
+        <span id="codexCount" class="codex-count">0 / 50</span>
+        <button id="btnCodexClose" class="btn-ghost slim" type="button" data-i18n="codex.close">閉じる</button>
+      </div>
+      <div class="codex-body">
+        <div class="codex-detail">
+          <canvas id="codexDetailCanvas" width="440" height="440"></canvas>
+          <div class="codex-detail-name" id="codexDetailName">—</div>
+          <div class="codex-detail-badges" id="codexDetailBadges"></div>
+          <div class="codex-detail-place" id="codexDetailPlace"></div>
+          <div class="codex-detail-traits" id="codexDetailTraits"></div>
+        </div>
+        <div class="codex-list-wrap">
+          <div id="codexEmpty" class="codex-empty" data-i18n="codex.empty">まだゴーストを捕獲していません</div>
+          <div id="codexGrid" class="codex-grid"></div>
+        </div>
       </div>
     </div>
   </section>

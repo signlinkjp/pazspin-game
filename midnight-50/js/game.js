@@ -5,13 +5,14 @@
 // ============================================================================
 
 import {
-  AREAS, SPAWN_1F, STAIR_ARRIVAL,
+  AREAS, SPAWN_1F, STAIR_ARRIVAL, PLAYER_RADIUS, wallDistance, furnitureClearance, validateWorld,
   isWalkableWorld, canStand, areaAt, isStairsTile, hasLineOfSight, tileAt,
 } from './maps.js';
 import { SPOTS, TOTAL_SPOTS, TOTAL_HIDE_SPOTS } from './spots.js';
+import { FURNITURE, furnName, initFurnitureSprites, resetFurnitureState } from './furniture.js';
 import { createTextures } from './textures.js';
-import { generateGhosts, makeMarkerSprites, ensureGhostFrame } from './ghosts.js';
-import { Renderer, BASE_PLANE, SCOPE_ZOOM } from './raycaster.js';
+import { generateGhosts, makeMarkerSprites, ensureGhostFrame, drawGhostPortrait, BODY_LABELS } from './ghosts.js';
+import { Renderer, BASE_PLANE, SCOPE_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE } from './raycaster.js';
 import { ViewModel } from './viewmodel.js';
 import { AudioEngine } from './audio.js';
 import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js';
@@ -20,7 +21,7 @@ import {
   CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS,
   clockSecondsTotal, formatEstimate,
 } from './config.js';
-import { clamp, angleDiff, hashString, lerp, TAU } from './utils.js';
+import { clamp, angleDiff, hashString, lerp, TAU, mulberry32 } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -98,11 +99,21 @@ const G = {
   scope: false,
   hidden: false,
   hideSpot: null,
+  hideKind: null,
+  hideFurn: null,
+  targetFurn: null,
+  furnFirst: false,
   gauge: 0,
   lockedGhost: null,
   suctionHeld: false,
   suctionBtn: false,
   suctionKey: false,
+  suctionRaw: false,
+  suctionLatch: false,
+  suctionWarn: 0,
+  lockFlash: 0,
+  cutin: null,
+  furnRattleT: 0,
   stunned: 0,
   shake: 0,
   shakeX: 0,
@@ -164,6 +175,10 @@ function cacheDom() {
     'scopeTargetLabel', 'scopeTarget', 'scopeDist', 'lockReticle', 'lockName', 'lockRing', 'lockPct', 'scopePrompt',
     'controls', 'joystick', 'joyKnob', 'btnHint', 'hintBadge', 'btnScope', 'scopeBtnLabel',
     'btnInteract', 'interactIcon', 'interactLabel', 'btnSuction', 'suctionFill', 'pcHint',
+    'btnCodex', 'numCodex', 'numCodexTotal', 'lockHint',
+    'cutin', 'cutinSealed', 'cutinPortrait', 'cutinName', 'cutinRarity', 'cutinFamily', 'cutinPlace', 'cutinCount', 'cutinSkip',
+    'codexModal', 'codexTitle', 'codexCount', 'btnCodexClose', 'codexDetailCanvas', 'codexDetailName',
+    'codexDetailBadges', 'codexDetailPlace', 'codexDetailTraits', 'codexEmpty', 'codexGrid', 'btnSettingsCodex',
     'screenTitle', 'titleLang', 'diffSel', 'clockSel', 'clockNote', 'startBtn', 'btnHowto', 'btnSettingsTitle',
     'screenHowto', 'btnHowtoBack',
     'screenSettings', 'soundSel', 'setLang', 'sizeSel', 'setSens', 'sensVal', 'setDiffSel', 'setClockSel', 'clockNote2', 'btnSettingsBack', 'setAudioBody', 'setTechBody',
@@ -231,6 +246,9 @@ function updateHud() {
   dom.numSpot.textContent = String(G.investigated);
   dom.numSpotTotal.textContent = String(TOTAL_SPOTS);
   dom.numHint.textContent = String(G.hints);
+  if (dom.numCodex) dom.numCodex.textContent = String(G.captured);
+  if (dom.numCodexTotal) dom.numCodexTotal.textContent = String(TOTAL_GHOSTS);
+  if (dom.btnCodex) dom.btnCodex.title = t(settings.lang, 'codex.title');
   dom.hintBadge.textContent = String(G.hints);
   dom.hintBadge.classList.toggle('zero', G.hints <= 0);
   dom.chipHint.classList.toggle('zero', G.hints <= 0);
@@ -260,6 +278,7 @@ function updateButtonAndPrompt() {
   let st;
   if (G.hidden) st = 'exit';
   else if (G.nearStairs) st = G.floor === 1 ? 'stairsUp' : 'stairsDown';
+  else if (G.furnFirst && G.targetFurn) st = (G.targetFurn.hide && G.targetFurn.investigated) ? 'hide' : 'search';
   else if (G.targetSpot && G.targetSpot.hide && G.targetSpot.investigated) st = 'hide';
   else st = 'search';
   if (st !== btnCache) {
@@ -272,7 +291,7 @@ function updateButtonAndPrompt() {
   const scopeTxt = G.scope ? t(settings.lang, 'btn.scopeOff') : t(settings.lang, 'btn.scope');
   if (dom.scopeBtnLabel.textContent !== scopeTxt) dom.scopeBtnLabel.textContent = scopeTxt;
   dom.btnScope.classList.toggle('on', G.scope);
-  dom.btnSuction.classList.toggle('disabled', !G.scope);
+  dom.btnSuction.classList.toggle('disabled', !G.scope || !G.lockedGhost);
 
   // center prompt (object name only — instrument-style, no sentences)
   let mode = null, text = '', icon = '🔎';
@@ -281,6 +300,11 @@ function updateButtonAndPrompt() {
       mode = 'stairs';
       icon = '🪜';
       text = `${t(settings.lang, 'btn.stairs')} · ${t(settings.lang, G.floor === 1 ? 'btn.stairsUp' : 'btn.stairsDown')}`;
+    } else if (G.furnFirst && G.targetFurn) {
+      mode = 'furn';
+      const hiding = G.targetFurn.hide && G.targetFurn.investigated;
+      icon = hiding ? '🫥' : '🔎';
+      text = furnName(settings.lang, G.targetFurn);
     } else if (G.targetSpot) {
       mode = 'spot';
       const hiding = G.targetSpot.hide && G.targetSpot.investigated;
@@ -330,6 +354,9 @@ function showScreen(name) {
   if (!inGame) {
     dom.scopeOverlay.classList.add('hidden');
     dom.hiddenOverlay.classList.remove('show');
+    dom.hiddenOverlay.classList.remove('peephole');
+    dom.lockReticle.classList.add('hidden');
+    dom.lockReticle.classList.remove('ready', 'sucking', 'warn');
   } else {
     dom.scopeOverlay.classList.toggle('hidden', !G.scope);
   }
@@ -371,11 +398,21 @@ function startGame() {
   G.scope = false;
   G.hidden = false;
   G.hideSpot = null;
+  G.hideKind = null;
+  G.hideFurn = null;
+  G.targetFurn = null;
+  G.furnFirst = false;
   G.gauge = 0;
   G.lockedGhost = null;
   G.suctionHeld = false;
   G.suctionBtn = false;
   G.suctionKey = false;
+  G.suctionRaw = false;
+  G.suctionLatch = false;
+  G.suctionWarn = 0;
+  G.lockFlash = 0;
+  G.cutin = null;
+  G.furnRattleT = 0;
   G.stunned = 0;
   G.shake = 0;
   G.shakeX = 0;
@@ -412,15 +449,21 @@ function startGame() {
   keys.shift = false;
 
   for (const s of SPOTS) { s.investigated = false; s.ghostId = null; }
+  resetFurnitureState();
   G.seed = fixedSeed !== null ? fixedSeed : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
   G.ghosts = generateGhosts(G.seed, SPOTS, TOTAL_GHOSTS, G.diff);
+  assignFurnitureGhosts(G.ghosts);
 
   dom.scopeOverlay.classList.add('hidden');
   dom.hiddenOverlay.classList.remove('show');
+  dom.hiddenOverlay.classList.remove('peephole');
   dom.chipHidden.hidden = true;
   dom.suctionFill.style.setProperty('--g', '0%');
   dom.btnSuction.classList.remove('active');
   dom.lockReticle.classList.add('hidden');
+  dom.lockReticle.classList.remove('ready', 'sucking', 'warn');
+  dom.cutin.classList.add('hidden');
+  dom.codexModal.classList.add('hidden');
   dom.fxSuction.style.opacity = '0';
   dom.fxHeart.style.opacity = '0';
   resetHintUi();
@@ -461,12 +504,62 @@ function computeTargetSpot() {
   return best;
 }
 
+function furnDist(f) {
+  return Math.hypot(f.x - G.x, f.y - G.y) - f.r;
+}
+function computeTargetFurn() {
+  if (G.hidden) return null;
+  let best = null, bestScore = -1;
+  for (const f of FURNITURE) {
+    if (f.floor !== G.floor) continue;
+    const dx = f.x - G.x, dy = f.y - G.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 2.8) continue;
+    const ang = Math.atan2(dy, dx);
+    const aDiff = Math.abs(angleDiff(G.angle, ang));
+    if (aDiff > 0.60) continue;
+    if (!hasLineOfSight(G.floor, G.x, G.y, f.x, f.y)) continue;
+    const edge = Math.max(0.05, d - f.r);
+    if (edge > 1.75) continue;
+    const score = Math.cos(aDiff) * 1.5 - edge * 0.55;
+    if (score > bestScore) { bestScore = score; best = f; }
+  }
+  return best;
+}
+
+/** Position of a ghost's hiding place (spot OR furniture). */
+function ghostAnchor(g) {
+  if (g.furnIdx !== null && g.furnIdx !== undefined && FURNITURE[g.furnIdx]) {
+    const f = FURNITURE[g.furnIdx];
+    return { x: f.x, y: f.y, floor: f.floor, area: f.area, furn: f, spot: null };
+  }
+  const s = SPOTS[g.spotIdx];
+  return { x: s.x, y: s.y, floor: s.floor, area: s.area, furn: null, spot: s };
+}
+
+/** Deterministically move part of the 50 ghosts into ghostable furniture. */
+function assignFurnitureGhosts(ghosts) {
+  const rng = mulberry32((G.seed ^ 0x9e3779b9) >>> 0);
+  for (const f of FURNITURE) {
+    if (!f.ghostable) continue;
+    const roll = rng();
+    if (roll > 0.62) continue;
+    const cands = ghosts.filter((g) => g.state === 'hidden' && g.floor === f.floor && g.area === f.area && (g.furnIdx === null || g.furnIdx === undefined));
+    if (!cands.length) continue;
+    const g = cands[Math.floor(rng() * cands.length)];
+    g.furnIdx = f.idx;
+    f.ghostId = g.idx;
+    if (g.spotIdx !== null && SPOTS[g.spotIdx] && SPOTS[g.spotIdx].ghostId === g.idx) SPOTS[g.spotIdx].ghostId = null;
+    g.homeX = f.x; g.homeY = f.y; g.x = f.x; g.y = f.y;
+  }
+}
+
 function findStandPos(spot, dist, minAng = 0) {
   for (let k = 0; k < 40; k++) {
     const ang = (k / 40) * TAU + minAng;
     const x = spot.x + Math.cos(ang) * dist;
     const y = spot.y + Math.sin(ang) * dist;
-    if (!canStand(spot.floor, x, y, 0.2)) continue;
+    if (!canStand(spot.floor, x, y, PLAYER_RADIUS)) continue;
     if (!hasLineOfSight(spot.floor, x, y, spot.x, spot.y)) continue;
     return { x, y, angle: Math.atan2(spot.y - y, spot.x - x) };
   }
@@ -484,10 +577,34 @@ function revealGhost(g) {
   g.cooldown = 0;
 }
 
+function interactFurniture(f) {
+  if (!f.investigated) {
+    f.investigated = true;
+    audio.interact('open');
+    G.shake = Math.max(G.shake, 0.18);
+    const g = f.ghostId !== null ? G.ghosts[f.ghostId] : null;
+    if (g && g.state === 'hidden') {
+      revealGhost(g);
+      showSignal('👻', 'violet');
+      flash('gold');
+      audio.play('creak', { vol: 0.6, rate: 1.12 });
+      G.shake = Math.max(G.shake, 0.4);
+      if (G.scope) dom.scopeTarget.textContent = ghostName(settings.lang, g);
+    } else {
+      showSignal('✦', 'cyan');
+    }
+  } else if (f.hide) {
+    enterHide(f, 'furn');
+  } else {
+    showSignal('✦', 'cyan');
+  }
+}
+
 function doInteract() {
-  if (G.screen !== 'playing' || G.paused) return;
+  if (G.screen !== 'playing' || G.paused || G.cutin) return;
   if (G.hidden) { exitHide(); return; }
   if (G.nearStairs) { changeFloor(); return; }
+  if (G.furnFirst && G.targetFurn) { interactFurniture(G.targetFurn); return; }
   const s = G.targetSpot;
   if (!s) return;
   if (!s.investigated) {
@@ -509,32 +626,40 @@ function doInteract() {
       showSignal('✦', 'cyan');
     }
   } else if (s.hide) {
-    enterHide(s);
+    enterHide(s, 'spot');
   } else {
     showSignal('✦', 'cyan');
   }
 }
 
-function enterHide(s) {
+function enterHide(target, kind = 'spot') {
   G.hidden = true;
-  G.hideSpot = s;
-  G.suctionHeld = false; G.suctionBtn = false;
+  G.hideKind = kind;
+  if (kind === 'furn') { G.hideFurn = target; G.hideSpot = null; }
+  else { G.hideSpot = target; G.hideFurn = null; }
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionLatch = false; G.suctionRaw = false;
   audio.stopSuction();
-  if (G.scope) setScope(false);
+  if (kind !== 'furn' && G.scope) setScope(false);
   G.gauge = 0; G.lockedGhost = null;
   dom.hiddenOverlay.classList.add('show');
+  dom.hiddenOverlay.classList.toggle('peephole', kind === 'furn');
   dom.chipHidden.hidden = false;
   showSignal('🫥', 'green');
   audio.interact('cloth');
+  btnCache = 'init';
 }
 
 function exitHide() {
   G.hidden = false;
+  G.hideKind = null;
   G.hideSpot = null;
+  G.hideFurn = null;
   dom.hiddenOverlay.classList.remove('show');
+  dom.hiddenOverlay.classList.remove('peephole');
   dom.chipHidden.hidden = true;
   showSignal('✦', 'cyan');
   audio.interact('cloth');
+  btnCache = 'init';
 }
 
 function changeFloor() {
@@ -545,10 +670,12 @@ function changeFloor() {
   G.angle = STAIR_ARRIVAL.angle;
   if (G.scope) setScope(false);
   G.hidden = false;
+  G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
   dom.hiddenOverlay.classList.remove('show');
+  dom.hiddenOverlay.classList.remove('peephole');
   dom.chipHidden.hidden = true;
   G.gauge = 0; G.lockedGhost = null;
-  G.suctionHeld = false; G.suctionBtn = false;
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionLatch = false; G.suctionRaw = false;
   audio.stopSuction();
   audio.interact('door');
   audio.playBgm(G.floor === 2 ? 'bgm-attic' : 'bgm-house', 0.42);
@@ -562,6 +689,7 @@ function setScope(on) {
   G.scope = on;
   G.gauge = 0;
   G.lockedGhost = null;
+  G.suctionLatch = false; G.suctionRaw = false; G.suctionWarn = 0;
   if (!on) { G.suctionHeld = false; G.suctionBtn = false; audio.stopSuction(); }
   if (on) {
     // the overlay fades in as the gun lifts to the centre (scopeT)
@@ -569,18 +697,19 @@ function setScope(on) {
     dom.scopeOverlay.style.opacity = '0';
   }
   dom.lockReticle.classList.add('hidden');
+  dom.lockReticle.classList.remove('ready', 'sucking', 'warn');
   btnCache = 'init';
   updateButtonAndPrompt();
   if (on) audio.scopeOn(); else audio.scopeOff();
   try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) { /* ignore */ }
 }
 function toggleScope() {
-  if (G.screen !== 'playing' || G.paused) return;
+  if (G.screen !== 'playing' || G.paused || G.cutin) return;
   setScope(!G.scope);
 }
 
 function useHint() {
-  if (G.screen !== 'playing' || G.paused) return;
+  if (G.screen !== 'playing' || G.paused || G.cutin) return;
   if (G.hints <= 0) {
     bumpChip(dom.chipHint);
     showSignal('💡', 'gold');
@@ -591,8 +720,9 @@ function useHint() {
   if (!cands.length) return;
   let best = null, bd = Infinity;
   for (const g of cands) {
-    const px = g.state === 'emerged' ? g.x : SPOTS[g.spotIdx].x;
-    const py = g.state === 'emerged' ? g.y : SPOTS[g.spotIdx].y;
+    const a = ghostAnchor(g);
+    const px = g.state === 'emerged' ? g.x : a.x;
+    const py = g.state === 'emerged' ? g.y : a.y;
     const d = Math.hypot(px - G.x, py - G.y) + (g.floor !== G.floor ? 40 : 0);
     if (d < bd) { bd = d; best = g; }
   }
@@ -600,11 +730,11 @@ function useHint() {
   audio.hint();
   bumpChip(dom.chipHint);
   updateHud();
-  const spot = SPOTS[best.spotIdx];
+  const anchor = ghostAnchor(best);
   const emerged = best.state === 'emerged';
   G.hintTarget = {
-    x: emerged ? best.x : spot.x,
-    y: emerged ? best.y : spot.y,
+    x: emerged ? best.x : anchor.x,
+    y: emerged ? best.y : anchor.y,
     floor: best.floor,
     ghostIdx: best.idx,
   };
@@ -612,7 +742,7 @@ function useHint() {
   dom.hintFloor.textContent = `${best.floor}F`;
   dom.hintFloor.className = 'hint-floor' + (best.floor === 2 ? ' f2' : '');
   dom.hintRoom.textContent = areaName(settings.lang, best.area);
-  dom.hintSpot.textContent = emerged ? `◌ ${ghostName(settings.lang, best)}` : spotName(settings.lang, spot);
+  dom.hintSpot.textContent = emerged ? `◌ ${ghostName(settings.lang, best)}` : (anchor.furn ? furnName(settings.lang, anchor.furn) : spotName(settings.lang, anchor.spot));
   dom.hintToast.hidden = false;
   dom.hintToast.style.animation = 'none';
   void dom.hintToast.offsetWidth;
@@ -621,18 +751,42 @@ function useHint() {
   showSignal('💡', 'gold');
 }
 
+/* ---------------------- CAPTURE PLACE / CODEX DATA --------------------- */
+function ghostPlace(g) {
+  if (g.furnIdx !== null && g.furnIdx !== undefined && FURNITURE[g.furnIdx]) {
+    const f = FURNITURE[g.furnIdx];
+    return { floor: f.floor, area: f.area, placeJa: f.nameJa, placeEn: f.nameEn, furnIdx: f.idx, spotId: null };
+  }
+  const s = SPOTS[g.spotIdx];
+  return { floor: g.floor, area: g.area, placeJa: s.nameJa, placeEn: s.nameEn, furnIdx: null, spotId: s.id };
+}
+function makeCodexEntry(g) {
+  const pl = ghostPlace(g);
+  return {
+    idx: g.idx, uid: g.uid, nameJa: g.nameJa, nameEn: g.nameEn,
+    area: pl.area, floor: pl.floor, spotId: pl.spotId, furnIdx: pl.furnIdx,
+    placeJa: pl.placeJa, placeEn: pl.placeEn,
+    traits: g.traits.map((tr) => tr.key),
+    traitJa: g.traits.map((tr) => tr.ja),
+    traitEn: g.traits.map((tr) => tr.en),
+    rarity: g.rarity || 'normal', familyJa: g.familyJa, familyEn: g.familyEn, bodyType: g.bodyType,
+  };
+}
+function codexEntryName(e) { return settings.lang === 'ja' ? e.nameJa : e.nameEn; }
+function placeLine(e) {
+  const place = settings.lang === 'ja' ? e.placeJa : e.placeEn;
+  return `${e.floor}F ${areaName(settings.lang, e.area)} · ${place}`;
+}
+
 function captureGhost(g) {
   g.state = 'captured';
   g.captureCount = (g.captureCount || 0) + 1;
   G.captured++;
-  G.codex.push({
-    idx: g.idx, uid: g.uid, nameJa: g.nameJa, nameEn: g.nameEn,
-    area: g.area, floor: g.floor, spotId: SPOTS[g.spotIdx].id,
-    traits: g.traits.map((tr) => tr.key),
-  });
+  const entry = makeCodexEntry(g);
+  G.codex.push(entry);
   G.gauge = 0;
   G.lockedGhost = null;
-  G.suctionHeld = false; G.suctionBtn = false;
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.suctionRaw = false;
   G.shotFlash = 1;
   audio.stopSuction();
   audio.capture();
@@ -641,10 +795,129 @@ function captureGhost(g) {
   showSignal('✦', 'cyan');
   bumpChip(dom.chipGhost);
   dom.lockReticle.classList.add('hidden');
+  dom.lockReticle.classList.remove('ready', 'sucking', 'warn');
   dom.suctionFill.style.setProperty('--g', '0%');
   dom.btnSuction.classList.remove('active');
   updateHud();
-  if (G.captured >= TOTAL_GHOSTS) clearGame();
+  const pendingClear = G.captured >= TOTAL_GHOSTS;
+  showCutin(g, entry, pendingClear);
+}
+
+/* -------------------- SEALED! CUT-IN (1.35s, tap skip) ------------------- */
+function showCutin(g, entry, pendingClear) {
+  G.cutin = { ghostIdx: g.idx, until: performance.now() + 1350, pendingClear: !!pendingClear };
+  dom.cutinSealed.textContent = t(settings.lang, 'cutin.sealed');
+  dom.cutinName.textContent = codexEntryName(entry);
+  const rk = entry.rarity;
+  dom.cutinRarity.textContent = t(settings.lang, 'rarity.' + rk);
+  dom.cutinRarity.className = 'cutin-badge rarity ' + rk;
+  const body = BODY_LABELS[entry.bodyType] || { ja: entry.familyJa, en: entry.familyEn };
+  dom.cutinFamily.textContent = t(settings.lang, 'codex.family') + ': ' + (settings.lang === 'ja' ? body.ja : body.en);
+  dom.cutinPlace.textContent = placeLine(entry);
+  dom.cutinCount.textContent = t(settings.lang, 'cutin.count', { n: G.captured, total: TOTAL_GHOSTS });
+  dom.cutinSkip.textContent = t(settings.lang, 'cutin.skip');
+  drawGhostPortrait(dom.cutinPortrait, g, { tint: rk === 'mutant' ? 'amber' : 'cyan' });
+  dom.cutin.classList.remove('hidden');
+  dom.cutin.style.animation = 'none';
+  void dom.cutin.offsetWidth;
+  dom.cutin.style.animation = '';
+}
+function closeCutin() {
+  if (!G.cutin) return;
+  const pc = G.cutin.pendingClear;
+  G.cutin = null;
+  dom.cutin.classList.add('hidden');
+  if (pc && G.screen === 'playing') clearGame();
+}
+function tickCutin(now) {
+  if (G.cutin && now >= G.cutin.until) closeCutin();
+}
+
+/* --------------------------- CODEX MODAL ------------------------------- */
+let codexReturn = null;
+function codexDetail(e) {
+  dom.codexDetailName.textContent = codexEntryName(e);
+  dom.codexDetailBadges.innerHTML = '';
+  const r = document.createElement('span');
+  r.className = 'codex-detail-badge rarity ' + e.rarity;
+  r.textContent = t(settings.lang, 'rarity.' + e.rarity);
+  dom.codexDetailBadges.appendChild(r);
+  const body = BODY_LABELS[e.bodyType] || { ja: e.familyJa, en: e.familyEn };
+  const b2 = document.createElement('span');
+  b2.className = 'codex-detail-badge';
+  b2.textContent = t(settings.lang, 'codex.family') + ': ' + (settings.lang === 'ja' ? body.ja : body.en);
+  dom.codexDetailBadges.appendChild(b2);
+  dom.codexDetailPlace.textContent = t(settings.lang, 'codex.place') + ': ' + placeLine(e);
+  const trs = settings.lang === 'ja' ? (e.traitJa || []) : (e.traitEn || []);
+  dom.codexDetailTraits.textContent = trs.length ? t(settings.lang, 'codex.traits') + ': ' + trs.join(' · ') : '';
+  const g = G.ghosts[e.idx];
+  if (g) drawGhostPortrait(dom.codexDetailCanvas, g);
+}
+function renderCodexModal() {
+  dom.codexTitle.textContent = t(settings.lang, 'codex.title');
+  dom.codexCount.textContent = t(settings.lang, 'codex.count', { n: G.codex.length, total: TOTAL_GHOSTS });
+  dom.codexEmpty.hidden = G.codex.length > 0;
+  dom.codexGrid.innerHTML = '';
+  const entries = G.codex.slice().reverse();
+  entries.forEach((e, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'codex-entry' + (i === 0 ? ' active' : '');
+    b.dataset.ghost = String(e.idx);
+    const cv = document.createElement('canvas');
+    cv.width = 128; cv.height = 128;
+    const g = G.ghosts[e.idx];
+    if (g) drawGhostPortrait(cv, g);
+    b.appendChild(cv);
+    const nm = document.createElement('span');
+    nm.className = 'codex-entry-name';
+    nm.textContent = codexEntryName(e);
+    b.appendChild(nm);
+    const rar = document.createElement('span');
+    rar.className = 'codex-entry-rar ' + e.rarity;
+    rar.textContent = t(settings.lang, 'rarity.' + e.rarity);
+    b.appendChild(rar);
+    b.addEventListener('click', () => {
+      dom.codexGrid.querySelectorAll('.codex-entry').forEach((el) => el.classList.toggle('active', el === b));
+      codexDetail(e);
+      audio.click();
+    });
+    dom.codexGrid.appendChild(b);
+  });
+  if (entries.length) codexDetail(entries[0]);
+  else {
+    dom.codexDetailName.textContent = '—';
+    dom.codexDetailBadges.innerHTML = '';
+    dom.codexDetailPlace.textContent = '';
+    dom.codexDetailTraits.textContent = '';
+    const c = dom.codexDetailCanvas.getContext('2d');
+    c.clearRect(0, 0, dom.codexDetailCanvas.width, dom.codexDetailCanvas.height);
+  }
+}
+function openCodex() {
+  if (G.cutin) return;
+  if (G.screen === 'playing') {
+    G.paused = true;
+    G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.suctionRaw = false;
+    audio.stopSuction();
+    if (G.scope) setScope(false);
+    codexReturn = 'playing';
+  } else {
+    codexReturn = G.screen;
+  }
+  renderCodexModal();
+  dom.codexModal.classList.remove('hidden');
+  audio.click();
+}
+function closeCodex() {
+  if (dom.codexModal.classList.contains('hidden')) return;
+  dom.codexModal.classList.add('hidden');
+  if (codexReturn === 'playing' && G.screen === 'playing') {
+    G.paused = false;
+    updatePointerMode();
+  }
+  codexReturn = null;
+  audio.click();
 }
 
 function triggerHit(g) {
@@ -656,13 +929,17 @@ function triggerHit(g) {
   audio.jumpscare();
   g.stunTimer = 4.5;
   g.driftAngle += Math.PI * 0.9;
-  if (G.scope) { G.gauge = 0; }
+  if (G.scope) { G.gauge = 0; G.suctionLatch = false; }
 }
 
 function relocateGhost(g) {
   // Ghost slips into another uninvestigated spot on the same floor.
   const candidates = SPOTS.filter((s) => s.floor === g.floor && !s.investigated && (s.ghostId === null || s.ghostId === g.idx) && s.idx !== g.spotIdx);
   if (candidates.length < 4) return;
+  if (g.furnIdx !== null && g.furnIdx !== undefined && FURNITURE[g.furnIdx]) {
+    if (FURNITURE[g.furnIdx].ghostId === g.idx) FURNITURE[g.furnIdx].ghostId = null;
+    g.furnIdx = null;
+  }
   const pick = candidates[Math.floor(Math.random() * candidates.length)];
   const oldSpot = SPOTS[g.spotIdx];
   if (oldSpot.ghostId === g.idx) oldSpot.ghostId = null;
@@ -678,6 +955,7 @@ function relocateGhost(g) {
   if (G.lockedGhost === g) {
     G.lockedGhost = null;
     G.gauge = 0;
+    G.suctionLatch = false;
     dom.lockReticle.classList.add('hidden');
   }
 }
@@ -738,7 +1016,12 @@ function triggerTimeout() {
   G.paused = false;
   G.scope = false;
   G.hidden = false;
-  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false;
+  G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
+  G.cutin = null;
+  dom.cutin.classList.add('hidden');
+  dom.hiddenOverlay.classList.remove('show');
+  dom.hiddenOverlay.classList.remove('peephole');
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.suctionRaw = false;
   audio.stopSuction();
   audio.stopBgm(0.4);
   audio.release();
@@ -759,7 +1042,12 @@ function clearGame() {
   G.paused = false;
   G.scope = false;
   G.hidden = false;
-  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false;
+  G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
+  G.cutin = null;
+  dom.cutin.classList.add('hidden');
+  dom.hiddenOverlay.classList.remove('show');
+  dom.hiddenOverlay.classList.remove('peephole');
+  G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.suctionRaw = false;
   audio.stopSuction();
   audio.stopBgm(0.5);
   audio.clearSting();
@@ -820,11 +1108,16 @@ function update(dt, now) {
     const mag = Math.hypot(mx, my);
     if (mag > 1) { mx /= mag; my /= mag; }
     if (mag > 0.06) {
-      const nx = G.x + mx * speed * dt;
-      const ny = G.y + my * speed * dt;
+      const totalX = mx * speed * dt, totalY = my * speed * dt;
+      const totalLen = Math.hypot(totalX, totalY);
+      const steps = Math.max(1, Math.ceil(totalLen / 0.06));
       let movedDist = 0;
-      if (canStand(G.floor, nx, G.y, 0.23)) { movedDist += Math.abs(nx - G.x); G.x = nx; }
-      if (canStand(G.floor, G.x, ny, 0.23)) { movedDist += Math.abs(ny - G.y); G.y = ny; }
+      for (let si = 0; si < steps; si++) {
+        const sx = totalX / steps, sy = totalY / steps;
+        // axis-separated slide with the full PLAYER_RADIUS collider
+        if (canStand(G.floor, G.x + sx, G.y, PLAYER_RADIUS)) { movedDist += Math.abs(sx); G.x += sx; }
+        if (canStand(G.floor, G.x, G.y + sy, PLAYER_RADIUS)) { movedDist += Math.abs(sy); G.y += sy; }
+      }
       if (movedDist > 0.0005) {
         moving = true;
         const stride = keys.shift ? 0.82 : 0.95;
@@ -850,9 +1143,29 @@ function update(dt, now) {
     showAreaBanner(area);
   }
 
-  // ---- target spot / stairs ----
+  // ---- target spot / furniture / stairs ----
   G.nearStairs = isStairsTile(G.floor, Math.floor(G.x), Math.floor(G.y));
   G.targetSpot = G.nearStairs ? null : computeTargetSpot();
+  G.targetFurn = G.nearStairs ? null : computeTargetFurn();
+  G.furnFirst = !!(G.targetFurn && (!G.targetSpot || furnDist(G.targetFurn) < Math.hypot(G.targetSpot.x - G.x, G.targetSpot.y - G.y) - 0.05));
+  G.suctionWarn = Math.max(0, G.suctionWarn - dt);
+  G.lockFlash = Math.max(0, G.lockFlash - dt * 2.4);
+
+  // ---- haunted furniture rattle cue (creak when close) ----
+  let nearRattle = false;
+  for (const f of FURNITURE) {
+    if (f.floor !== G.floor || f.ghostId === null) continue;
+    const fg = G.ghosts[f.ghostId];
+    if (!fg || fg.state !== 'hidden') continue;
+    if (Math.hypot(f.x - G.x, f.y - G.y) < 3.8) { nearRattle = true; break; }
+  }
+  if (nearRattle) {
+    G.furnRattleT -= dt;
+    if (G.furnRattleT <= 0) {
+      G.furnRattleT = 2.4 + Math.random() * 2.2;
+      audio.play('creak', { vol: 0.2, rate: 1.22 + Math.random() * 0.24 });
+    }
+  }
 
   // ---- ghosts ----
   const diff = G.diff;
@@ -902,47 +1215,85 @@ function update(dt, now) {
   }
 
   // ---- scope lock & capture gauge ----
+  // Lock-on target is FIXED once acquired (no silent target swapping): the
+  // current ghost stays locked while it is valid, and a new lock is only
+  // searched when there is none. Capture only progresses while the player
+  // explicitly holds Absorb from a fresh press made AFTER the lock.
   let lock = null;
   if (G.scope && G.screen === 'playing') {
-    let bestScore = -1;
-    for (const g of G.ghosts) {
-      if (g.state !== 'emerged' || g.floor !== G.floor) continue;
-      const dx = g.x - G.x, dy = g.y - G.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist > diff.lockRange) continue;
+    const cur = G.lockedGhost;
+    let keep = false;
+    if (cur && cur.state === 'emerged' && cur.floor === G.floor) {
+      const dx = cur.x - G.x, dy = cur.y - G.y, dist = Math.hypot(dx, dy);
       const aDiff = Math.abs(angleDiff(G.angle, Math.atan2(dy, dx)));
-      if (aDiff > diff.lockCone) continue;
-      if (!hasLineOfSight(G.floor, G.x, G.y, g.x, g.y)) continue;
-      const score = Math.cos(aDiff) * 1.5 - dist * 0.05;
-      if (score > bestScore) { bestScore = score; lock = g; }
+      const cone = diff.lockCone * (G.suctionHeld ? 2.4 : 1.35);
+      if (dist <= diff.lockRange * 1.15 && aDiff <= cone && hasLineOfSight(G.floor, G.x, G.y, cur.x, cur.y)) keep = true;
+    }
+    if (keep) lock = cur;
+    else {
+      let bestScore = -1;
+      for (const g of G.ghosts) {
+        if (g.state !== 'emerged' || g.floor !== G.floor) continue;
+        const dx = g.x - G.x, dy = g.y - G.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > diff.lockRange) continue;
+        const aDiff = Math.abs(angleDiff(G.angle, Math.atan2(dy, dx)));
+        if (aDiff > diff.lockCone) continue;
+        if (!hasLineOfSight(G.floor, G.x, G.y, g.x, g.y)) continue;
+        const score = Math.cos(aDiff) * 1.5 - dist * 0.05;
+        if (score > bestScore) { bestScore = score; lock = g; }
+      }
     }
   }
   if (lock !== G.lockedGhost) {
+    if (G.lockedGhost && !lock) { audio.lockLost(); }
     if (lock) {
-      // (re)acquire
-      if (G.lockedGhost !== lock) G.gauge = 0;
+      G.gauge = 0;
+      G.lockFlash = 1;
+      audio.lockOn();
+      try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) { /* ignore */ }
     }
     G.lockedGhost = lock;
+    G.suctionLatch = false;
   }
   if (G.scope && G.lockedGhost) {
     // aim assist: ease the view onto the locked ghost
     const g = G.lockedGhost;
     const want = Math.atan2(g.y - G.y, g.x - G.x);
     const d = angleDiff(G.angle, want);
-    const assist = diff.aimAssist * (G.suctionHeld ? 1.0 : 0.6);
+    const assist = diff.aimAssist * (G.suctionHeld ? 1.0 : 0.5);
     G.angle += clamp(d, -1, 1) * Math.min(Math.abs(d), assist * dt);
   }
 
-  const suctionActive = (G.suctionBtn || G.suctionKey) && G.scope && !G.hidden;
+  // --- explicit suction: fresh press while locked; never auto-fills ---
+  const rawPress = !!(G.suctionBtn || G.suctionKey) && G.scope && !G.hidden && G.screen === 'playing';
+  if (rawPress && !G.suctionRaw) {
+    // edge: player just pressed Absorb
+    if (G.lockedGhost) {
+      G.suctionLatch = true;
+    } else {
+      G.suctionLatch = false;
+      G.suctionWarn = 0.85;
+      showSignal('✴', 'gold');
+      audio.beep(0.55, 0.3);
+    }
+  }
+  if (!rawPress) G.suctionLatch = false;
+  G.suctionRaw = rawPress;
+  const suctionActive = rawPress && G.suctionLatch && !!G.lockedGhost;
   G.suctionHeld = suctionActive;
   if (suctionActive && G.lockedGhost) {
     const g = G.lockedGhost;
     const dist = Math.hypot(g.x - G.x, g.y - G.y);
-    const proximity = clamp(1.22 - dist * 0.07, 0.55, 1.25);
-    G.gauge += dt * diff.gaugeFill * proximity / g.resist;
-    audio.startSuction(1);
-    audio.setSuction(G.gauge, 1);
-    if (G.gauge >= 1) captureGhost(g);
+    if (dist > diff.lockRange * 1.15) {
+      G.suctionLatch = false;
+    } else {
+      const proximity = clamp(1.22 - dist * 0.07, 0.55, 1.25);
+      G.gauge += dt * diff.gaugeFill * proximity / g.resist;
+      audio.startSuction(1);
+      audio.setSuction(G.gauge, 1);
+      if (G.gauge >= 1) captureGhost(g);
+    }
   } else {
     G.gauge = Math.max(0, G.gauge - dt * diff.gaugeDecay);
     audio.stopSuction();
@@ -966,8 +1317,9 @@ function update(dt, now) {
   let dNear = 99;
   for (const g of G.ghosts) {
     if (g.state === 'captured' || g.state === 'released') continue;
-    const px = g.state === 'emerged' ? g.x : SPOTS[g.spotIdx].x;
-    const py = g.state === 'emerged' ? g.y : SPOTS[g.spotIdx].y;
+    const a = ghostAnchor(g);
+    const px = g.state === 'emerged' ? g.x : a.x;
+    const py = g.state === 'emerged' ? g.y : a.y;
     const d = Math.hypot(px - G.x, py - G.y) + (g.floor !== G.floor ? 20 : 0);
     if (d < dNear) dNear = d;
   }
@@ -1031,6 +1383,17 @@ function update(dt, now) {
 }
 
 /* ------------------------- SPRITES FOR RENDER ------------------------- */
+/** Where a ghost's billboard is drawn (suction pulls it toward the nozzle). */
+function ghostRenderPos(g) {
+  const locked = G.lockedGhost === g;
+  const sucking = locked && G.suctionHeld;
+  const pulling = locked ? clamp(G.gauge, 0, 1) : 0;
+  const d0 = Math.hypot(g.x - G.x, g.y - G.y) || 1e-4;
+  const maxPull = Math.max(0, d0 - 0.55) / d0;
+  const pull = Math.min(sucking ? (0.08 + 0.40 * pulling) : 0, maxPull);
+  return { x: g.x + (G.x - g.x) * pull, y: g.y + (G.y - g.y) * pull, pull };
+}
+
 function buildSprites(now, pose) {
   const out = [];
   const camFloor = G.floor;
@@ -1053,6 +1416,9 @@ function buildSprites(now, pose) {
 
     const locked = G.lockedGhost === g;
     const agonizing = locked && (G.suctionHeld || G.gauge > 0.02);
+    const rp = ghostRenderPos(g);
+    const drawGX = rp.x, drawGY = rp.y;
+    const suckingNow = locked && G.suctionHeld;
     const angTo = Math.atan2(g.y - G.y, g.x - G.x);
     const inView = Math.abs(angleDiff(G.angle, angTo)) < (inScope ? 0.42 : 0.62);
     // choose animation frame: idle / blink / agony (glitch face flash)
@@ -1074,24 +1440,35 @@ function buildSprites(now, pose) {
     let bright = (inScope ? 1.36 : 0.94) * pulse;
     let alpha = (0.9 + 0.08 * Math.sin(tsec * 3.3 + g.glowPhase)) * grow;
     let jx = 0, jy = 0;
+    // ---- target highlight: locked ghost glows and pulses so it is unmistakable
+    if (locked) {
+      bright *= 1.18 + 0.10 * Math.sin(tsec * 12);
+      alpha = Math.min(1, alpha + 0.06);
+      const auH = (1.22 + 0.05 * Math.sin(tsec * 9)) * h;
+      out.push({
+        sprite: markerSprites.aura, x: drawGX, y: drawGY,
+        zBase: 0.02 + hover * 0.5 + h * 0.5 - auH * 0.5, height: auH,
+        alpha: 0.5 + 0.24 * Math.sin(tsec * 8 + 1), brightness: 1.4, fogAmt: 0.14,
+      });
+    }
     // ---- ground contact shadow + cold back-light rim + spirit motes ----
     const shadowH = 0.64 * h;
     out.push({
-      sprite: markerSprites.shadow, x: g.x, y: g.y,
+      sprite: markerSprites.shadow, x: drawGX, y: drawGY,
       zBase: -0.5 * shadowH, height: shadowH,
       alpha: 0.62 * grow, brightness: 0.0, fogAmt: 0.04,
     });
     const haloH = 1.16 * h;
     out.push({
-      sprite: markerSprites.backlight, x: g.x, y: g.y,
+      sprite: markerSprites.backlight, x: drawGX, y: drawGY,
       zBase: 0.02 + hover * 0.5 + h * 0.5 - haloH * 0.5, height: haloH,
-      alpha: 0.34 * grow * (0.8 + 0.2 * Math.sin(tsec * 2.3 + g.bobPhase)),
+      alpha: 0.34 * grow * (0.8 + 0.2 * Math.sin(tsec * 2.3 + g.bobPhase)) * (locked ? 1.5 : 1),
       brightness: 1.0, fogAmt: 0.2,
     });
     for (let k = 0; k < 4; k++) {
       const ka = tsec * (0.75 + k * 0.14) + g.bobPhase + k * 1.7 + g.idx * 2.3;
       const kr = 0.14 + 0.1 * Math.sin(tsec * 1.6 + k * 2.1 + g.idx);
-      const mx = g.x + Math.cos(ka) * kr, my = g.y + Math.sin(ka) * kr * 0.8;
+      const mx = drawGX + Math.cos(ka) * kr, my = drawGY + Math.sin(ka) * kr * 0.8;
       const mh = 0.09 + 0.05 * Math.sin(tsec * 3.1 + k * 1.3 + g.idx);
       const mz = 0.10 + hover * 0.5 + g.height * (0.12 + 0.30 * (0.5 + 0.5 * Math.sin(g.idx * 12.9 + k * 7.3)));
       out.push({
@@ -1101,19 +1478,44 @@ function buildSprites(now, pose) {
         brightness: 1.15, fogAmt: 0.22,
       });
     }
+    // ---- suction vortex: collapsing rings + spiralling motes pulled into the beam
+    if (suckingNow) {
+      const gk = clamp(G.gauge, 0, 1);
+      for (let k = 0; k < 3; k++) {
+        const phase = (tsec * 1.9 + k / 3) % 1;
+        const ringH = (1.5 - 0.95 * phase) * h;
+        out.push({
+          sprite: markerSprites.ring, x: drawGX, y: drawGY,
+          zBase: 0.02 + hover * 0.5 + h * 0.5 - ringH * 0.5, height: ringH,
+          alpha: (1 - phase) * (0.45 + 0.4 * gk), brightness: 1.35, fogAmt: 0.1,
+        });
+      }
+      for (let k = 0; k < 6; k++) {
+        const a = tsec * 8.2 + k * 1.05 + g.idx;
+        const rad = (0.32 + 0.24 * Math.sin(tsec * 3.1 + k)) * (1 - 0.55 * gk);
+        const mx = drawGX + Math.cos(a) * rad, my = drawGY + Math.sin(a) * rad * 0.85;
+        const mz = 0.10 + hover * 0.5 + g.height * (0.12 + 0.62 * (((k / 6) + tsec * 0.7) % 1));
+        out.push({
+          sprite: markerSprites.mote, x: mx, y: my,
+          zBase: mz, height: 0.105,
+          alpha: 0.55 + 0.3 * Math.sin(tsec * 12 + k), brightness: 1.45, fogAmt: 0.15,
+        });
+      }
+    }
     if (agonizing) {
-      // suction: the silhouette is torn, trembling and stretched
-      h *= 1 + 0.055 * Math.sin(tsec * 41 + g.bobPhase);
-      jx = Math.sin(tsec * 63 + g.bobPhase) * 0.03 + Math.sin(tsec * 17.3) * 0.012;
-      jy = Math.sin(tsec * 53 + g.bobPhase * 2) * 0.018 + (G.suctionHeld ? 0.06 : 0.02);
+      // suction: the silhouette is torn, trembling and pulled hard toward the nozzle
+      const gk = clamp(G.gauge, 0, 1);
+      h *= 1 + 0.06 * Math.sin(tsec * 41 + g.bobPhase) - (G.suctionHeld ? 0.16 * gk : 0);
+      jx = Math.sin(tsec * 63 + g.bobPhase) * (0.034 + 0.022 * gk) + Math.sin(tsec * 17.3) * 0.012;
+      jy = Math.sin(tsec * 53 + g.bobPhase * 2) * (0.02 + 0.012 * gk) + (G.suctionHeld ? 0.06 + 0.05 * gk : 0.02);
       bright *= 1.16 + 0.12 * Math.sin(tsec * 37);
       alpha = Math.min(1, alpha + 0.08);
       const swap = ensureGhostFrame(g, Math.sin(tsec * 29 + g.bobPhase) > 0.25 ? 'agony' : 'idle');
-      const warpK = clamp(0.28 + 0.55 * G.gauge + (G.suctionHeld ? 0.24 : 0), 0, 1.05);
+      const warpK = clamp(0.30 + 0.62 * G.gauge + (G.suctionHeld ? 0.26 : 0), 0, 1.1);
       out.push({
         sprite: swap,
-        x: g.x, y: g.y,
-        zBase: 0.02 + hover * 0.5,
+        x: drawGX, y: drawGY,
+        zBase: 0.02 + hover * 0.5 - (G.suctionHeld ? 0.10 * gk : 0),
         height: h, alpha, brightness: bright, fogAmt: 0.22, jx, jy,
         warp: (nozzle && inScope) ? { nx: nozzle.nx, ny: nozzle.ny, k: warpK } : null,
       });
@@ -1122,7 +1524,7 @@ function buildSprites(now, pose) {
     if (frame === 'agony') { bright *= 1.22; alpha = Math.min(1, alpha + 0.06); }
     out.push({
       sprite: sp,
-      x: g.x, y: g.y,
+      x: drawGX, y: drawGY,
       zBase: 0.02 + hover * 0.5,
       height: h,
       alpha,
@@ -1130,6 +1532,40 @@ function buildSprites(now, pose) {
       fogAmt: inScope ? 0.2 : 0.28,
       jx, jy,
     });
+  }
+
+  // ---- furniture billboards (+ floor shadows, haunted rattles/aura) ----
+  for (const f of FURNITURE) {
+    if (f.floor !== camFloor) continue;
+    const sp = f.sprite;
+    if (!sp) continue;
+    const dist = Math.hypot(f.x - G.x, f.y - G.y);
+    if (dist > 15) continue;
+    const fg = f.ghostId !== null ? G.ghosts[f.ghostId] : null;
+    const haunted = !!(fg && fg.state === 'hidden');
+    let sway = 0, glow = 1;
+    if (haunted) {
+      const rattle = Math.max(0, Math.sin(tsec * 7.5 + f.idx * 1.7) - 0.55) / 0.45;
+      sway = Math.sin(tsec * 43 + f.idx * 2.1) * 0.016 * rattle;
+      glow = 1 + 0.16 * rattle;
+    }
+    const lit = clamp(1.12 - dist * 0.085, 0.30, 1.0) * (inScope ? 1.12 : 1.0);
+    const shadowH = Math.min(0.9, f.height * 0.55 + 0.18);
+    out.push({
+      sprite: markerSprites.shadow, x: f.x, y: f.y,
+      zBase: -0.5 * shadowH, height: shadowH, alpha: 0.6, brightness: 0.0, fogAmt: 0.04,
+    });
+    out.push({
+      sprite: sp, x: f.x, y: f.y, zBase: 0, height: f.height,
+      alpha: 1, brightness: lit * glow, fogAmt: 0.32, jx: sway,
+    });
+    if (haunted && inScope && dist < G.diff.scopeDetect + 2.5) {
+      const p = 1 + 0.28 * Math.sin(tsec * 5 + f.idx);
+      out.push({
+        sprite: markerSprites.aura, x: f.x, y: f.y,
+        zBase: f.height * 0.62, height: 0.36 * p, alpha: 0.9, brightness: 1.25 * p, fogAmt: 0.2,
+      });
+    }
   }
 
   // hint target aura (same floor only)
@@ -1201,8 +1637,9 @@ function renderGame(now) {
   // project the locked ghost onto the screen for the suction beam / lens FX
   if (G.scope && G.lockedGhost) {
     const g = G.lockedGhost;
+    const rp = ghostRenderPos(g);
     const zc = 0.02 + g.hoverHeight * 0.5 + g.height * 0.5;
-    const pr = renderer.project(g.x, g.y, zc);
+    const pr = renderer.project(rp.x, rp.y, zc);
     vmState.ghostScreen = (pr.visible && !pr.occluded) ? { x: pr.sx, y: pr.sy, visible: true } : { x: 0, y: 0, visible: false };
   } else {
     vmState.ghostScreen = null;
@@ -1233,6 +1670,7 @@ function buildViewmodelState() {
 let emfCtx = null;
 let domTick = 0;
 let lastTargetName = '';
+let lastLockHint = '';
 function syncDynamicDom(now) {
   domTick++;
   const tsec = G.timeSec;
@@ -1271,8 +1709,9 @@ function syncDynamicDom(now) {
   let nearest = null, nd = 99;
   for (const g of G.ghosts) {
     if (g.state === 'captured' || g.state === 'released') continue;
-    const px = g.state === 'emerged' ? g.x : SPOTS[g.spotIdx].x;
-    const py = g.state === 'emerged' ? g.y : SPOTS[g.spotIdx].y;
+    const a = ghostAnchor(g);
+    const px = g.state === 'emerged' ? g.x : a.x;
+    const py = g.state === 'emerged' ? g.y : a.y;
     const d = Math.hypot(px - G.x, py - G.y) + (g.floor !== G.floor ? 12 : 0);
     if (d < nd) { nd = d; nearest = { g, px, py, d }; }
   }
@@ -1299,8 +1738,9 @@ function syncDynamicDom(now) {
   // lock reticle projection
   if (G.lockedGhost) {
     const g = G.lockedGhost;
+    const rp = ghostRenderPos(g);
     const zc = 0.02 + g.hoverHeight * 0.5 + g.height * 0.5;
-    const pr = renderer.project(g.x, g.y, zc);
+    const pr = renderer.project(rp.x, rp.y, zc);
     if (pr.visible && !pr.occluded) {
       dom.lockReticle.classList.remove('hidden');
       const maxSize = Math.min(window.innerWidth, window.innerHeight) * 0.64;
@@ -1313,11 +1753,20 @@ function syncDynamicDom(now) {
       dom.lockPct.textContent = `${Math.round(clamp(G.gauge, 0, 1) * 100)}%`;
       const nm = ghostName(settings.lang, g);
       if (nm !== lastTargetName) { lastTargetName = nm; dom.lockName.textContent = nm; }
+      const mode = G.suctionHeld ? 'sucking' : (G.suctionWarn > 0 ? 'warn' : 'ready');
+      dom.lockReticle.classList.toggle('ready', mode === 'ready');
+      dom.lockReticle.classList.toggle('sucking', mode === 'sucking');
+      dom.lockReticle.classList.toggle('warn', mode === 'warn');
+      const hintTxt = mode === 'sucking'
+        ? t(settings.lang, 'lock.absorbing') + ' ' + Math.round(clamp(G.gauge, 0, 1) * 100) + '%'
+        : mode === 'warn' ? t(settings.lang, 'lock.first') : t(settings.lang, 'lock.hold');
+      if (hintTxt !== lastLockHint) { lastLockHint = hintTxt; dom.lockHint.textContent = hintTxt; }
     } else {
       dom.lockReticle.classList.add('hidden');
     }
   } else {
     dom.lockReticle.classList.add('hidden');
+    dom.lockReticle.classList.remove('ready', 'sucking', 'warn');
   }
 
   // throttled text panels (6 Hz)
@@ -1326,7 +1775,9 @@ function syncDynamicDom(now) {
     dom.scopeTargetLabel.textContent = t(settings.lang, 'scope.target');
     dom.scopeTarget.textContent = g ? ghostName(settings.lang, g) : t(settings.lang, 'scope.nosignal');
     dom.scopeDist.textContent = g ? `${t(settings.lang, 'scope.dist')} ${Math.hypot(g.x - G.x, g.y - G.y).toFixed(1)}m` : `${t(settings.lang, 'scope.dist')} --.-m`;
-    dom.scopePrompt.textContent = g ? t(settings.lang, 'scope.locked') + ' · ' + t(settings.lang, 'scope.hold') : t(settings.lang, 'scope.hold');
+    dom.scopePrompt.textContent = G.suctionWarn > 0 && !g
+      ? t(settings.lang, 'lock.first')
+      : g ? (G.suctionHeld ? t(settings.lang, 'lock.absorbing') : t(settings.lang, 'scope.locked') + ' · ' + t(settings.lang, 'scope.hold')) : t(settings.lang, 'scope.hold');
     const lv = G.emfLevel;
     dom.emfLevel.textContent = lv.toFixed(2);
     const bars = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -1393,9 +1844,15 @@ function loop(now) {
   lastFrame = now;
   const dt = clamp(raw, 0.001, 0.05);
   if (G.screen === 'playing') {
-    if (!G.paused) update(dt, now);
-    renderGame(now);
-    syncDynamicDom(now);
+    if (G.cutin) {
+      // SEALED! cut-in: clock and ghosts are frozen while it is up
+      tickCutin(now);
+      if (G.screen === 'playing') { renderGame(now); syncDynamicDom(now); }
+    } else {
+      if (!G.paused) update(dt, now);
+      renderGame(now);
+      syncDynamicDom(now);
+    }
   }
   requestAnimationFrame(loop);
 }
@@ -1492,7 +1949,7 @@ function openSettings() {
   if (G.screen === 'playing') {
     G.paused = true;
     audio.stopSuction();
-    G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false;
+    G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.suctionRaw = false;
   }
   showScreen('settings');
   refreshSetupUi();
@@ -1515,7 +1972,13 @@ function backToTitle() {
   G.paused = false;
   G.scope = false;
   G.hidden = false;
-  G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false;
+  G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
+  G.cutin = null;
+  dom.cutin.classList.add('hidden');
+  dom.codexModal.classList.add('hidden');
+  dom.hiddenOverlay.classList.remove('show');
+  dom.hiddenOverlay.classList.remove('peephole');
+  G.suctionBtn = false; G.suctionKey = false; G.suctionHeld = false; G.suctionLatch = false; G.suctionRaw = false;
   audio.stopSuction();
   audio.stopBgm(0.5);
   resetHintUi();
@@ -1592,6 +2055,13 @@ function bindUi() {
   dom.btnClRetry.addEventListener('click', () => { audio.ensure(); audio.toggle(); startGame(); });
   dom.btnClTitle.addEventListener('click', () => { audio.ensure(); audio.toggle(); backToTitle(); });
 
+  // Capture cut-in (tap to skip) + Codex modal open/close
+  dom.cutin.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); audio.ensure(); closeCutin(); });
+  dom.btnCodex.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); audio.ensure(); openCodex(); });
+  dom.btnCodexClose.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); closeCodex(); });
+  dom.btnSettingsCodex.addEventListener('click', (e) => { e.preventDefault(); audio.ensure(); audio.toggle(); openCodex(); });
+  dom.codexModal.addEventListener('pointerdown', (e) => { if (e.target === dom.codexModal) closeCodex(); });
+
   // In-game buttons
   dom.btnScope.addEventListener('click', (e) => { e.preventDefault(); toggleScope(); });
   dom.btnInteract.addEventListener('click', (e) => { e.preventDefault(); doInteract(); });
@@ -1649,8 +2119,9 @@ function bindUi() {
   // Look drag (anywhere on the view / app that is not a control or screen)
   let lookId = null, lastX = 0, lastY = 0;
   dom.app.addEventListener('pointerdown', (e) => {
-    if (G.screen !== 'playing' || G.paused) return;
-    if (e.target.closest('button, select, input, #joystick, .action-cluster, .screen, #hud')) return;
+    if (G.screen !== 'playing' || G.paused || G.cutin) return;
+    if (!dom.codexModal.classList.contains('hidden')) return;
+    if (e.target.closest('button, select, input, #joystick, .action-cluster, .screen, #hud, #cutin, #codexModal')) return;
     lookId = e.pointerId; lastX = e.clientX; lastY = e.clientY;
     try { dom.app.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   });
@@ -1671,6 +2142,14 @@ function bindUi() {
   const gameKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyQ', 'KeyE', 'KeyH', 'ShiftLeft', 'ShiftRight']);
   window.addEventListener('keydown', (e) => {
     if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (G.cutin) {
+      if (!e.repeat && ['Space', 'Enter', 'Escape', 'KeyE', 'KeyH'].includes(e.code)) { e.preventDefault(); closeCutin(); }
+      return;
+    }
+    if (!dom.codexModal.classList.contains('hidden')) {
+      if (e.code === 'Escape') { e.preventDefault(); closeCodex(); }
+      return;
+    }
     if (G.screen === 'playing') {
       if (gameKeys.has(e.code)) e.preventDefault();
       switch (e.code) {
@@ -1761,10 +2240,11 @@ function debugFaceSpot(idx) {
 
 function installDebugApi() {
   window.__midnight50 = {
-    version: '0.1.0',
+    version: '0.2.0',
     spots: SPOTS,
+    furniture: FURNITURE,
     areas: AREAS,
-    config: { CLOCK_BASE_TOTAL_SECONDS, CLOCK_SPEEDS, DIFFICULTIES, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS },
+    config: { CLOCK_BASE_TOTAL_SECONDS, CLOCK_SPEEDS, DIFFICULTIES, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, PLAYER_RADIUS, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE },
     get ghosts() { return G.ghosts; },
     getState() {
       return {
@@ -1786,16 +2266,35 @@ function installDebugApi() {
         x: G.x, y: G.y, angle: G.angle,
         scope: G.scope,
         hidden: G.hidden,
+        hiddenKind: G.hideKind,
+        hideFurn: G.hideFurn ? G.hideFurn.idx : null,
+        hideSpot: G.hideSpot ? G.hideSpot.id : null,
         targetSpot: G.targetSpot ? G.targetSpot.id : null,
+        targetFurn: G.targetFurn ? G.targetFurn.id : null,
+        furnFirst: G.furnFirst,
         nearStairs: G.nearStairs,
         gauge: G.gauge,
         lockedGhost: G.lockedGhost ? G.lockedGhost.idx : null,
+        suctionHeld: G.suctionHeld,
+        suctionLatch: G.suctionLatch,
+        suctionRaw: G.suctionRaw,
+        suctionWarn: G.suctionWarn,
+        lockState: G.lockedGhost ? (G.suctionHeld ? 'sucking' : 'locked') : 'none',
+        cutin: !!G.cutin,
+        cutinGhost: G.cutin ? G.cutin.ghostIdx : null,
+        cutinRemaining: G.cutin ? Math.max(0, G.cutin.until - performance.now()) : 0,
+        wallDist: wallDistance(G.floor, G.x, G.y),
+        furnClear: furnitureClearance(G.floor, G.x, G.y),
+        renderStats: renderer && renderer.stats ? { ...renderer.stats } : null,
         area: G.areaId,
         codex: G.codex.length,
         spotsTotal: TOTAL_SPOTS,
         hideSpots: TOTAL_HIDE_SPOTS,
         ghostsHidden: G.ghosts.filter((g) => g.state === 'hidden').length,
         ghostsEmerged: G.ghosts.filter((g) => g.state === 'emerged').length,
+        furnHaunted: FURNITURE.filter((f) => f.ghostId !== null && G.ghosts[f.ghostId] && G.ghosts[f.ghostId].state === 'hidden').length,
+        furnTotal: FURNITURE.length,
+        suctionOn: audio ? !!audio.suctionOn : false,
         soundsOn: settings.sound,
         audioBuffers: audio ? Object.keys(audio.buffers).length : 0,
         audioState: audio && audio.ctx ? audio.ctx.state : 'none',
@@ -1814,27 +2313,62 @@ function installDebugApi() {
     ghostInfo(idx) {
       const g = G.ghosts[idx];
       if (!g) return null;
-      return { idx: g.idx, uid: g.uid, state: g.state, floor: g.floor, area: g.area, spotIdx: g.spotIdx, x: g.x, y: g.y, homeX: g.homeX, homeY: g.homeY, nameJa: g.nameJa, nameEn: g.nameEn, traits: g.traits.map((t0) => t0.key), bodyType: g.bodyType, resist: g.resist };
+      return { idx: g.idx, uid: g.uid, state: g.state, floor: g.floor, area: g.area, spotIdx: g.spotIdx, furnIdx: g.furnIdx, rarity: g.rarity, bodyType: g.bodyType, x: g.x, y: g.y, homeX: g.homeX, homeY: g.homeY, nameJa: g.nameJa, nameEn: g.nameEn, familyJa: g.familyJa, familyEn: g.familyEn, traits: g.traits.map((t0) => t0.key), resist: g.resist };
     },
     debug: {
       teleport(floor, x, y, angle) {
         G.floor = floor; G.x = x; G.y = y;
         if (typeof angle === 'number') G.angle = angle;
         G.hidden = false;
+        G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
         dom.hiddenOverlay.classList.remove('show');
+        dom.hiddenOverlay.classList.remove('peephole');
         dom.chipHidden.hidden = true;
         G.areaId = null;
       },
       faceSpot(idx) { return debugFaceSpot(idx); },
+      faceFurn(idx) {
+        const f = FURNITURE[idx];
+        if (!f) return false;
+        for (const dd of [f.r + PLAYER_RADIUS + 0.18, f.r + PLAYER_RADIUS + 0.36, f.r + PLAYER_RADIUS + 0.6, f.r + PLAYER_RADIUS + 0.9]) {
+          for (let k = 0; k < 64; k++) {
+            const a = (k / 64) * TAU + 0.05;
+            const x = f.x + Math.cos(a) * dd, y = f.y + Math.sin(a) * dd;
+            if (!canStand(f.floor, x, y, PLAYER_RADIUS)) continue;
+            if (!hasLineOfSight(f.floor, x, y, f.x, f.y)) continue;
+            const facing = Math.atan2(f.y - y, f.x - x);
+            const old = { x: G.x, y: G.y, angle: G.angle, floor: G.floor, hidden: G.hidden, hideKind: G.hideKind };
+            G.x = x; G.y = y; G.angle = facing; G.floor = f.floor; G.hidden = false;
+            const hit = computeTargetFurn();
+            const spotHit = computeTargetSpot();
+            G.x = old.x; G.y = old.y; G.angle = old.angle; G.floor = old.floor; G.hidden = old.hidden;
+            const first = hit && hit.idx === idx && (!spotHit || furnDist(f) < Math.hypot(spotHit.x - x, spotHit.y - y) - 0.05);
+            if (first) {
+              G.floor = f.floor; G.x = x; G.y = y; G.angle = facing;
+              G.hidden = false; G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
+              dom.hiddenOverlay.classList.remove('show'); dom.hiddenOverlay.classList.remove('peephole');
+              dom.chipHidden.hidden = true;
+              G.areaId = null;
+              return { x, y, floor: f.floor, dist: dd };
+            }
+          }
+        }
+        return false;
+      },
+      worldCheck() { return validateWorld(SPOTS); },
+      canStand(floor, x, y, r) { return canStand(floor, x, y, r === undefined ? PLAYER_RADIUS : r); },
+      wallDistance(floor, x, y) { return wallDistance(floor, x, y); },
+      furnClearance(floor, x, y) { return furnitureClearance(floor, x, y); },
+      rendererStats() { return renderer && renderer.stats ? { ...renderer.stats } : null; },
       placeNear(ghostIdx, dist = 2.4) {
         const g = G.ghosts[ghostIdx];
         if (!g) return false;
         for (const dd of [dist, dist - 0.2, dist + 0.2, dist - 0.4, dist + 0.4]) {
-          if (dd < 1.2) continue;
+          if (dd < PLAYER_RADIUS + 0.5) continue;
           for (let k = 0; k < 64; k++) {
             const a = (k / 64) * TAU + 0.07;
             const x = g.x + Math.cos(a) * dd, y = g.y + Math.sin(a) * dd;
-            if (!canStand(g.floor, x, y, 0.22)) continue;
+            if (!canStand(g.floor, x, y, PLAYER_RADIUS)) continue;
             if (!hasLineOfSight(g.floor, x, y, g.x, g.y)) continue;
             G.floor = g.floor; G.x = x; G.y = y; G.angle = Math.atan2(g.y - y, g.x - x);
             G.hidden = false;
@@ -1861,16 +2395,24 @@ function installDebugApi() {
         return null;
       },
       setTimeScale(v) { G.debugTimeScale = v; },
+      pause(b) { G.paused = !!b; },
       freezeGhosts(b) { G.debugFreezeGhosts = !!b; },
       grantHints(n) { G.hints = clamp(n, 0, MAX_HINTS); updateHud(); },
       setSuction(on) { G.suctionKey = !!on; },
+      dismissCutin() { closeCutin(); },
+      captureNow(idx) {
+        const g = G.ghosts[idx];
+        if (!g || g.state === 'captured' || g.state === 'released') return false;
+        captureGhost(g);
+        return true;
+      },
       captureAll() {
         if (G.screen !== 'playing') return false;
         for (const g of G.ghosts) {
           if (g.state !== 'captured') {
             g.state = 'captured';
             G.captured++;
-            G.codex.push({ idx: g.idx, uid: g.uid, nameJa: g.nameJa, nameEn: g.nameEn, area: g.area, floor: g.floor, spotId: SPOTS[g.spotIdx].id, traits: g.traits.map((tr) => tr.key) });
+            G.codex.push(makeCodexEntry(g));
           }
         }
         updateHud();
@@ -1890,6 +2432,7 @@ function init() {
 
   textures = createTextures();
   markerSprites = makeMarkerSprites();
+  initFurnitureSprites();
   renderer = new Renderer(dom.view);
   viewmodel = new ViewModel();
   onResize();

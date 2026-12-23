@@ -188,6 +188,14 @@ export class AudioEngine {
   scopeOff() {
     this.play('scope-on', { vol: 0.32, rate: 0.8 });
   }
+  /** Sharp confirmation chirp when the scope locks onto a ghost. */
+  lockOn() {
+    this.beep(1.75, 0.42);
+    this.play('switch', { vol: 0.42, rate: 1.35 });
+  }
+  lockLost() {
+    this.beep(0.62, 0.24);
+  }
   beep(pitch = 1, vol = 0.26) {
     const ok = this.play('beep', { vol, rate: 1.1 * pitch });
     if (!ok && this.ctx) this._synthBeep(pitch, vol);
@@ -229,10 +237,12 @@ export class AudioEngine {
     if (!this.ctx || !this.suctionGain) return;
     try {
       const now = this.ctx.currentTime;
-      const target = 0.25 + 0.4 * Math.min(1, gauge) + 0.12 * intensity;
+      const g = Math.min(1, gauge);
+      // loudness and pitch both rise as the gauge fills (clear rising suction SE)
+      const target = 0.25 + 0.42 * g + 0.12 * intensity;
       this.suctionGain.gain.cancelScheduledValues(now);
       this.suctionGain.gain.linearRampToValueAtTime(target, now + 0.08);
-      if (this.suctionSrc) this.suctionSrc.playbackRate.linearRampToValueAtTime(0.85 + 0.5 * Math.min(1, gauge), now + 0.1);
+      if (this.suctionSrc) this.suctionSrc.playbackRate.linearRampToValueAtTime(0.82 + 0.95 * g, now + 0.1);
     } catch (e) { /* ignore */ }
   }
 

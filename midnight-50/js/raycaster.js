@@ -13,6 +13,15 @@ export const BASE_PLANE = 0.66;   // tan(hfov/2) normal view (~66.8 deg)
 export const SCOPE_PLANE = 0.30;  // scope view (~33.4 deg)
 export const SCOPE_ZOOM = BASE_PLANE / SCOPE_PLANE;
 
+// ---- near-camera safety clamps (fixes "camera crushed into screen") ----
+// Wall columns can never be closer than this, so a wall pressed against the lens
+// cannot stretch a single texel column across the whole screen.
+export const MIN_WALL_DIST = 0.22;
+// Billboard sprites (ghosts / furniture) never draw closer than this transformY
+// nor larger than this multiple of the internal screen height.
+export const SPRITE_MIN_DIST = 0.35;
+export const MAX_SPRITE_SCALE = 1.12;
+
 /* --------------------------- ROOM PALETTES ------------------------------ */
 // ambient: RGB multiplier added to the lit texture; fog: far-haze RGB add;
 // fa/ff/fs: flicker amplitude / frequency / slow wobble.
@@ -213,6 +222,7 @@ export class Renderer {
     }
 
     // ---------------------------- WALLS --------------------------------
+    let minPerp = 60;
     for (let x = 0; x < rw; x++) {
       const cameraX = (2 * x) / rw - 1;
       const rayDirX = dirX + planeX * cameraX;
@@ -238,8 +248,9 @@ export class Renderer {
       let perp = side === 0
         ? (mapX - posX + (1 - stepX) / 2) / (rayDirX || 1e-9)
         : (mapY - posY + (1 - stepY) / 2) / (rayDirY || 1e-9);
-      if (perp < 0.02) perp = 0.02;
+      if (perp < MIN_WALL_DIST) perp = MIN_WALL_DIST;
       if (perp > 60) perp = 60;
+      if (perp < minPerp) minPerp = perp;
       zBuf[x] = perp;
 
       let wallX = side === 0 ? posY + perp * rayDirY : posX + perp * rayDirX;
@@ -417,6 +428,7 @@ export class Renderer {
 
     // --------------------------- SPRITES --------------------------------
     const invDet = 1 / (planeX * dirY - dirX * planeY);
+    let maxSpriteScale = 0;
     if (sprites && sprites.length) {
       const sorted = sprites.slice().sort((a, b) => {
         const da = (a.x - posX) ** 2 + (a.y - posY) ** 2;
@@ -426,20 +438,28 @@ export class Renderer {
       for (const s of sorted) {
         const relX = s.x - posX, relY = s.y - posY;
         const tX = invDet * (dirY * relX - dirX * relY);
-        const tY = invDet * (-planeY * relX + planeX * relY);
-        if (tY < 0.14) continue;
+        let tY = invDet * (-planeY * relX + planeX * relY);
+        if (tY < 0.02) continue;
+        // near clamp: a ghost / furniture standing on the lens is drawn at a
+        // minimum distance so its sprite never explodes over the whole screen
+        if (tY < SPRITE_MIN_DIST) tY = SPRITE_MIN_DIST;
         const cx = (rw / 2) * (1 + tX / tY);
         const unit = (rh * zoom) / tY;
-        const hPx = unit * s.height;
-        if (hPx < 0.5) continue;
         const sp = s.sprite;
         const sw = sp.w, sh = sp.h;
+        // max draw-scale cap: no sprite taller than rh * MAX_SPRITE_SCALE
+        const fullH = unit * s.height;
+        let unitEff = unit;
+        if (fullH > rh * MAX_SPRITE_SCALE) unitEff = unit * (rh * MAX_SPRITE_SCALE / fullH);
+        const hPx = unitEff * s.height;
+        if (hPx < 0.5) continue;
+        if (hPx / rh > maxSpriteScale) maxSpriteScale = hPx / rh;
         const wPx = hPx * (sw / sh);
         const warp = s.warp || null;
         const wk = warp ? clamp(warp.k || 0, 0, 1.2) : 0;
         const effH = hPx * (1 + 0.55 * wk);
         const left = cx - wPx / 2 + (s.jx || 0) * wPx;
-        const top = horizon + unit * (0.5 - s.zBase) - hPx + (s.jy || 0) * hPx;
+        const top = horizon + unitEff * (0.5 - s.zBase) - hPx + (s.jy || 0) * hPx;
         const x0 = Math.max(0, Math.floor(left));
         const x1 = Math.min(rw - 1, Math.ceil(left + wPx) - 1);
         const y0 = Math.max(0, Math.floor(top));
@@ -553,6 +573,7 @@ export class Renderer {
     }
 
     // ----------------------------- BLIT ---------------------------------
+    this.stats = { minPerp, maxSpriteScale, rw, rh };
     this.lowCtx.putImageData(this.img, 0, 0);
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -702,8 +723,8 @@ export class Renderer {
     const relX = wx - c.x, relY = wy - c.y;
     const invDet = 1 / (c.planeX * c.dirY - c.dirX * c.planeY);
     const tx = invDet * (c.dirY * relX - c.dirX * relY);
-    const ty = invDet * (-c.planeY * relX + c.planeX * relY);
-    if (ty < 0.12) return { visible: false };
+    const ty = Math.max(SPRITE_MIN_DIST, invDet * (-c.planeY * relX + c.planeX * relY));
+    if (invDet * (-c.planeY * relX + c.planeX * relY) < 0.02) return { visible: false };
     const cxN = (this.rw / 2) * (1 + tx / ty);
     const unit = (this.rh * c.zoom) / ty;
     const yPx = c.horizon + unit * (0.5 - z);

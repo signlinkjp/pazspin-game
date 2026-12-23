@@ -16,6 +16,18 @@ const TYPE_EN = ['Weeping Woman', 'Urchin', 'Old Man', 'Bride', 'Jester', 'Twins
 export const GHOST_NAME_COMBOS =
   PREFIX_JA.length * ATTR_JA.length * TYPE_JA.length * PREFIX_EN.length * ATTR_EN.length * TYPE_EN.length;
 
+/** Archetype (系統) display labels, ja / en. */
+export const BODY_LABELS = {
+  wispy: { ja: '長身の女霊', en: 'Tall Woman Spirit' },
+  hooded: { ja: '布被り・仮面の霊', en: 'Hooded / Masked Spirit' },
+  blob: { ja: '這いずる影', en: 'Crawling Shadow' },
+  cracked: { ja: '多眼の異形', en: 'Many-Eyed Aberration' },
+  doll: { ja: '生首', en: 'Severed Head' },
+  beast: { ja: '長指の異形', en: 'Long-Fingered Fiend' },
+  orb: { ja: '煙の群霊', en: 'Smoke Swarm' },
+};
+export const RARITY_KEYS = ['normal', 'rare', 'mutant'];
+
 // Seven horror archetypes (keys kept for compatibility):
 //  wispy   = 長身の女霊 (長い黒髪の着物姿)
 //  hooded  = 布被り / 包帯 / 能面の霊
@@ -127,6 +139,9 @@ export function generateGhosts(seed, spots, count, diff) {
       aimTimer: 0,
       cooldown: 0,
       captures: 0,
+      furnIdx: null,   // set when the ghost hides in a furniture piece
+      rarity: 'normal',
+      captureCount: 0,
     };
 
     // Name
@@ -193,6 +208,9 @@ export function generateGhosts(seed, spots, count, diff) {
       if (t.chase !== undefined) g.chaseMul = t.chase;
       if (t.flee) g.flee = true;
     }
+    // Rarity roll (appended last so all earlier seeded traits stay stable).
+    const rarityRoll = r();
+    g.rarity = rarityRoll < 0.12 ? 'mutant' : rarityRoll < 0.40 ? 'rare' : 'normal';
     g.frames = {};
     g.sprite = ensureGhostFrame(g, 'idle');
     ghosts.push(g);
@@ -1526,6 +1544,61 @@ function inkOf(c, e, spec) {
   return { c, e, S: spec.S, spec };
 }
 
+/** Draw this individual ghost's actual cached sprite into a portrait canvas
+ *  (used by the SEALED! capture cut-in and the capture codex). Zero images. */
+export function drawGhostPortrait(canvas, g, opts = {}) {
+  if (!canvas || !g) return false;
+  const sp = ensureGhostFrame(g, 'idle');
+  const W = canvas.width, H = canvas.height;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  // spectral backdrop glow (cyan x amber)
+  const tint = opts.tint || 'cyan';
+  const bg = ctx.createRadialGradient(W / 2, H * 0.48, 2, W / 2, H * 0.48, Math.max(W, H) * 0.56);
+  if (tint === 'amber') {
+    bg.addColorStop(0, 'rgba(255,204,120,0.30)');
+    bg.addColorStop(0.45, 'rgba(120,70,40,0.18)');
+    bg.addColorStop(1, 'rgba(10,8,14,0)');
+  } else {
+    bg.addColorStop(0, 'rgba(130,244,255,0.30)');
+    bg.addColorStop(0.45, 'rgba(70,110,190,0.18)');
+    bg.addColorStop(1, 'rgba(6,8,18,0)');
+  }
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // faint scan rings
+  ctx.save();
+  ctx.strokeStyle = 'rgba(160,240,255,0.16)';
+  ctx.lineWidth = Math.max(1, W * 0.006);
+  for (let i = 1; i <= 3; i++) {
+    ctx.beginPath();
+    ctx.arc(W / 2, H * 0.52, Math.min(W, H) * (0.20 + i * 0.11), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // ghost sprite (cached pixel buffer drawn through a temp canvas)
+  let tmp = g._portraitTmp;
+  if (!tmp || tmp.width !== sp.w || tmp.height !== sp.h) {
+    tmp = document.createElement('canvas');
+    tmp.width = sp.w; tmp.height = sp.h;
+    try {
+      tmp.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(sp.data), sp.w, sp.h), 0, 0);
+    } catch (e) { return false; }
+    g._portraitTmp = tmp;
+  }
+  const pad = H * 0.06;
+  const scale = Math.min((W - pad * 2) / sp.w, (H - pad * 2) / sp.h);
+  const dw = sp.w * scale, dh = sp.h * scale;
+  const dx = (W - dw) / 2, dy = H - dh - pad * 0.4;
+  ctx.save();
+  ctx.shadowColor = 'rgba(120,236,255,0.65)';
+  ctx.shadowBlur = Math.max(8, W * 0.045);
+  ctx.drawImage(tmp, dx, dy, dw, dh);
+  ctx.restore();
+  ctx.drawImage(tmp, dx, dy, dw, dh);
+  return true;
+}
+
 /** Tiny procedural billboard sprites for spot markers / scope auras. */
 export function makeMarkerSprites() {
   function sprite(draw, w = 32, h = 32, smooth = false) {
@@ -1596,5 +1669,16 @@ export function makeMarkerSprites() {
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(8, 8, 8, 0, Math.PI * 2); ctx.fill();
   }, 16, 16, true);
-  return { diamond, aura, seal, shadow, backlight, mote };
+  // collapsing suction vortex ring (cyan x violet)
+  const ring = sprite((ctx) => {
+    ctx.strokeStyle = 'rgba(150,246,255,0.95)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.arc(32, 32, 24, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(186,130,255,0.7)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath(); ctx.arc(32, 32, 19, 0.4, Math.PI * 1.7); ctx.stroke();
+    ctx.setLineDash([]);
+  }, 64, 64, true);
+  return { diamond, aura, seal, shadow, backlight, mote, ring };
 }
