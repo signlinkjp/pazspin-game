@@ -15,7 +15,7 @@ import { createTextures } from './textures.js';
 import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS, preloadGhostSprites, ghostSpriteStatus } from './ghosts.js?v=0.8.1';
 import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.8.1';
 import { ViewModel } from './viewmodel.js';
-import { AudioEngine, captureVoiceRecipe } from './audio.js?v=0.8.1';
+import { AudioEngine, captureVoiceRecipe } from './audio.js?v=0.8.1b';
 import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.8.1';
 import {
   CLOCK_SPEEDS, DIFFICULTIES, LANGUAGES, DEFAULT_DIFFICULTY, DEFAULT_CLOCK, DEFAULT_LANG,

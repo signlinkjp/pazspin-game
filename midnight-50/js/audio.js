@@ -114,6 +114,10 @@ export class AudioEngine {
     this.bgmGain = null;
     this.bgmSrc = null;
     this.bgmVol = 0.45;
+    // Latest requested BGM. Kept until started so a request made before the
+    // AudioContext / decoded buffer is ready is never lost (first-tap = START).
+    this.bgmWanted = null;
+    this._pendingBgm = null;
     this.suctionSrc = null;
     this.suctionGain = null;
     this.suctionOn = false;
@@ -126,7 +130,8 @@ export class AudioEngine {
   ensure() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      return Promise.resolve();
+      this._kickPendingBgm();
+      return this.loadPromise || Promise.resolve();
     }
     if (this.initStarted) return this.loadPromise || Promise.resolve();
     this.initStarted = true;
@@ -162,17 +167,27 @@ export class AudioEngine {
         const ab = await res.arrayBuffer();
         const buf = await ctx.decodeAudioData(ab);
         this.buffers[name] = buf;
+        // If this was the requested BGM, start it the moment it is decoded.
+        if (this.bgmWanted && this.bgmWanted.name === name) this._kickPendingBgm();
       } catch (e) {
         // Non-fatal: the game still runs with synthesized fallbacks.
         console.warn('[midnight50 audio] skipped', name, e && e.message);
       }
     }));
-    // If a BGM was requested before loading finished, start it now.
-    if (this._pendingBgm) {
-      const { name, vol } = this._pendingBgm;
-      this._pendingBgm = null;
-      this.playBgm(name, vol);
-    }
+    // Fallback: start any pending BGM once the whole batch is in.
+    this._kickPendingBgm();
+  }
+
+  /** Starts a BGM that was requested before its buffer was decoded (or before
+   *  sound was enabled). Never auto-starts for muted / sound-off users. */
+  _kickPendingBgm() {
+    if (!this.ctx) return;
+    const want = this._pendingBgm || this.bgmWanted;
+    if (!want || !this.enabled) return;
+    if (this.bgmSrc && this.bgmName === want.name) { this._pendingBgm = null; return; }
+    if (!this.buffers[want.name]) return; // not decoded yet (or decode failed) — keep the request
+    this._pendingBgm = null;
+    this.playBgm(want.name, want.vol);
   }
 
   setEnabled(on) {
@@ -182,13 +197,23 @@ export class AudioEngine {
       this.master.gain.cancelScheduledValues(now);
       this.master.gain.linearRampToValueAtTime(this.enabled ? 1 : 0, now + 0.08);
     }
+    // Sound switched back on: resume the pending BGM (if any).
+    if (this.enabled) this._kickPendingBgm();
   }
 
   /* ------------------------------ BGM -------------------------------- */
 
   playBgm(name, vol = 0.45) {
-    if (!this.ctx) { this._pendingBgm = { name, vol }; return; }
-    if (this.bgmName === name && this.bgmSrc) return;
+    // Always remember the latest request first, so nothing requested during
+    // load/decode (or while muted) is dropped.
+    this.bgmWanted = { name, vol };
+    if (!this.enabled || !this.ctx) {
+      this.bgmName = name;
+      this.bgmVol = vol;
+      this._pendingBgm = { name, vol };
+      return;
+    }
+    if (this.bgmName === name && this.bgmSrc) { this.bgmVol = vol; return; }
     const buf = this.buffers[name];
     this.bgmName = name;
     this.bgmVol = vol;
@@ -204,7 +229,13 @@ export class AudioEngine {
     }
     this.bgmGain = null;
     this.bgmSrc = null;
-    if (!buf) return;
+    if (!buf) {
+      // Decode still in flight (e.g. the very first tap was the START button):
+      // keep it pending so _kickPendingBgm() starts it as soon as it is ready.
+      this._pendingBgm = { name, vol };
+      return;
+    }
+    this._pendingBgm = null;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
     g.gain.linearRampToValueAtTime(vol, now + 1.4);
@@ -221,6 +252,7 @@ export class AudioEngine {
   stopBgm(fade = 0.6) {
     this.bgmName = null;
     this._pendingBgm = null;
+    this.bgmWanted = null;
     if (!this.ctx || !this.bgmGain) return;
     const now = this.ctx.currentTime;
     const g = this.bgmGain, s = this.bgmSrc;
