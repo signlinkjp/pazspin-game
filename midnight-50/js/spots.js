@@ -1,8 +1,77 @@
 // 216 interactive / hiding spots (programmatically placed around every room).
 // 6 rooms x 32 (16 themed items x 2 variants) + 2 hallways x 12 (6 items x 2) = 216.
 
-import { FLOORS, AREAS, isWalkable } from './maps.js';
+import { FLOORS, AREAS, isWalkable, canStand, hasLineOfSight, PLAYER_RADIUS, SPAWN_1F, STAIR_ARRIVAL, MAP_W, MAP_H, isStairsTile } from './maps.js';
 import { mulberry32, hashString, shuffle } from './utils.js';
+
+/* ============================================================
+   v0.8.1 — catchability guarantee for hiding spots.
+   A spot is usable only when a player can actually walk to a
+   standable point within reveal range (1.25 m) that has a clear
+   line of sight to it. Spots sealed off by clutter / corners
+   (e.g. the attic top-left pocket) are filtered out before the
+   deterministic selection, so every one of the 216 spots stays
+   approachable.
+   ============================================================ */
+const REACH_STEP = 0.25;
+const reachCache = {};
+function getReachGrid(floor) {
+  if (reachCache[floor]) return reachCache[floor];
+  const W = Math.ceil(MAP_W / REACH_STEP), H = Math.ceil(MAP_H / REACH_STEP);
+  const vis = new Uint8Array(W * H);
+  const seed = floor === 1 ? SPAWN_1F : STAIR_ARRIVAL;
+  let best = -1, bestD = Infinity;
+  for (let iy = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++) {
+    const x = ix * REACH_STEP, y = iy * REACH_STEP;
+    const d = Math.hypot(x - seed.x, y - seed.y);
+    if (d >= bestD) continue;
+    if (!canStand(floor, x, y, PLAYER_RADIUS)) continue;
+    if (isStairsTile(floor, Math.floor(x), Math.floor(y)) && y < 2.05) continue;
+    best = iy * W + ix; bestD = d;
+  }
+  if (best >= 0) {
+    vis[best] = 1;
+    const q = [best];
+    for (let head = 0; head < q.length; head++) {
+      const id = q[head], x = id % W, y = (id / W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const ni = ny * W + nx;
+        if (vis[ni]) continue;
+        const wx = nx * REACH_STEP, wy = ny * REACH_STEP;
+        if (!canStand(floor, wx, wy, PLAYER_RADIUS)) continue;
+        if (isStairsTile(floor, Math.floor(wx), Math.floor(wy)) && wy < 2.05) continue;
+        vis[ni] = 1; q.push(ni);
+      }
+    }
+  }
+  reachCache[floor] = { W, H, vis };
+  return reachCache[floor];
+}
+function isReachableNear(floor, x, y) {
+  const g = getReachGrid(floor);
+  const ix = Math.round(x / REACH_STEP), iy = Math.round(y / REACH_STEP);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const nx = ix + dx, ny = iy + dy;
+    if (nx < 0 || ny < 0 || nx >= g.W || ny >= g.H) continue;
+    if (g.vis[ny * g.W + nx]) return true;
+  }
+  return false;
+}
+function candidateAccessible(floor, c) {
+  for (const dd of [0.5, 0.7, 0.9, 1.05, 1.2]) {
+    for (let k = 0; k < 48; k++) {
+      const a = (k / 48) * Math.PI * 2 + 0.05;
+      const px = c.x + Math.cos(a) * dd, py = c.y + Math.sin(a) * dd;
+      if (!canStand(floor, px, py, PLAYER_RADIUS)) continue;
+      if (isStairsTile(floor, Math.floor(px), Math.floor(py)) && py < 2.05) continue;
+      if (!hasLineOfSight(floor, px, py, c.x, c.y)) continue;
+      if (isReachableNear(floor, px, py)) return true;
+    }
+  }
+  return false;
+}
 
 const ROOM_ITEMS = {
   f1_bath: [
@@ -162,7 +231,8 @@ function buildAreaSpots(floor, areaId, items, idStart) {
     }
   }
   const rng = mulberry32(hashString('midnight50:spots:' + areaId));
-  const positions = shuffle(rng, wallC).concat(shuffle(rng, centerC));
+  const allPositions = shuffle(rng, wallC).concat(shuffle(rng, centerC));
+  const positions = allPositions.filter((c) => candidateAccessible(floor, c));
   const needed = items.length * 2;
   if (positions.length < needed) throw new Error(`Not enough candidate positions in ${areaId}: ${positions.length} < ${needed}`);
   const chosen = positions.slice(0, needed);

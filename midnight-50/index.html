@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>MIDNIGHT 50 — 1:00→4:00</title>
-  <link rel="stylesheet" href="css/style.css?v=0.8.0" />
+  <link rel="stylesheet" href="css/style.css?v=0.8.1" />
 </head>
 <body>
 <div id="app">
@@ -235,7 +235,7 @@
 
     <div class="title-content">
       <div class="title-topline">
-        <span class="brand-chip">T-maks original horror · Web v0.8.0</span>
+        <span class="brand-chip">T-maks original horror · Web v0.8.1</span>
         <label class="lang-mini">
           <span aria-hidden="true">🌐</span>
           <select id="titleLang" aria-label="Language"></select>
@@ -282,6 +282,7 @@
         <div class="title-secondary">
           <button id="btnHowto" class="btn-ghost" type="button" data-i18n="title.howto">遊び方</button>
           <button id="btnSettingsTitle" class="btn-ghost" type="button" data-i18n="title.settings">設定</button>
+          <button id="btnShareTitle" class="btn-ghost btn-share" type="button"><span class="share-ico" aria-hidden="true">🔗</span><span data-i18n="share.button">シェア</span></button>
         </div>
       </div>
 
@@ -373,7 +374,7 @@
         <p id="setAudioBody" data-i18n="set.audioBody"></p>
         <h3 data-i18n="set.techTitle">技術</h3>
         <p id="setTechBody" data-i18n="set.techBody"></p>
-        <p class="set-version" data-i18n="set.version">v0.8.0 · Web</p>
+        <p class="set-version" data-i18n="set.version">v0.8.1 · Web</p>
       </div>
 
       <div class="panel-actions">
@@ -446,6 +447,7 @@
       <div id="goCodexList" class="codex-list"></div>
       <div class="end-actions">
         <button id="btnGoRetry" class="btn-primary slim" type="button" data-i18n="gameover.retry">もう一度 1:00 から</button>
+        <button id="btnShareGo" class="btn-ghost btn-share" type="button"><span class="share-ico" aria-hidden="true">🔗</span><span data-i18n="share.button">シェア</span></button>
         <button id="btnGoTitle" class="btn-ghost" type="button" data-i18n="gameover.titleBtn">タイトルへ</button>
       </div>
     </div>
@@ -468,13 +470,17 @@
       <div id="clCodexList" class="codex-list"></div>
       <div class="end-actions">
         <button id="btnClRetry" class="btn-primary slim" type="button" data-i18n="clear.retry">もう一度 1:00 から</button>
+        <button id="btnShareClear" class="btn-ghost btn-share" type="button"><span class="share-ico" aria-hidden="true">🔗</span><span data-i18n="share.button">シェア</span></button>
         <button id="btnClTitle" class="btn-ghost" type="button" data-i18n="clear.titleBtn">タイトルへ</button>
       </div>
     </div>
   </section>
+
+  <!-- ======================= SHARE TOAST ======================= -->
+  <div id="shareToast" class="share-toast" role="status" aria-live="polite" hidden></div>
 </div>
 
-<script type="module" src="js/game.js?v=0.8.0"></script>
+<script type="module" src="js/game.js?v=0.8.1"></script>
 </body>
 </html>
 

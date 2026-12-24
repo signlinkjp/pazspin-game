@@ -9,7 +9,7 @@
 //    ×1.0 15/30/50 · ×1.25 15/30/50 · ×1.5 15/30/50 · ×2 12/24/36 · ×3 10/20/30.
 // ============================================================================
 
-import { QUOTAS } from './config.js?v=0.8.0';
+import { QUOTAS } from './config.js?v=0.8.1';
 
 /**
  * Evaluate every deadline against the current game hour (1..4 float).

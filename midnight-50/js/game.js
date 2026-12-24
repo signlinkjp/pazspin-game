@@ -12,17 +12,17 @@ import { SPOTS, TOTAL_SPOTS, TOTAL_HIDE_SPOTS } from './spots.js';
 import { FURNITURE, furnName, initFurnitureSprites, resetFurnitureState } from './furniture.js';
 import { buildStairs3D } from './furn3d.js';
 import { createTextures } from './textures.js';
-import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS, preloadGhostSprites, ghostSpriteStatus } from './ghosts.js?v=0.8.0';
-import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.8.0';
+import { generateGhosts, makeMarkerSprites, ensureGhostFrame, ensureScopeFrame, drawGhostPortrait, BODY_LABELS, preloadGhostSprites, ghostSpriteStatus } from './ghosts.js?v=0.8.1';
+import { Renderer, BASE_PLANE, LANDSCAPE_PLANE, SCOPE_PLANE, SCOPE_ZOOM, PORTRAIT_ZOOM, MIN_WALL_DIST, SPRITE_MIN_DIST, MAX_SPRITE_SCALE, MAX_FURN_SCREEN_W, MAX_FURN_SCREEN_H, FURN_MIN_SCALE } from './raycaster.js?v=0.8.1';
 import { ViewModel } from './viewmodel.js';
-import { AudioEngine } from './audio.js';
-import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.8.0';
+import { AudioEngine, captureVoiceRecipe } from './audio.js?v=0.8.1';
+import { I18N, t, areaName, spotName, ghostName, traitName } from './i18n.js?v=0.8.1';
 import {
   CLOCK_SPEEDS, DIFFICULTIES, LANGUAGES, DEFAULT_DIFFICULTY, DEFAULT_CLOCK, DEFAULT_LANG,
   CLOCK_BASE_TOTAL_SECONDS, TOTAL_GHOSTS, HINTS_PER_HOUR, MAX_HINTS, ABSORB_RANGE, QUOTAS, QUOTAS_BY_MULT,
   quotasFor, goalFor, clockSecondsTotal, formatEstimate,
-} from './config.js?v=0.8.0';
-import { evaluateQuotas, isQuotaUrgent } from './rules.js?v=0.8.0';
+} from './config.js?v=0.8.1';
+import { evaluateQuotas, isQuotaUrgent } from './rules.js?v=0.8.1';
 import { clamp, angleDiff, hashString, lerp, TAU, mulberry32 } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
@@ -116,6 +116,9 @@ const G = {
   lookDrags: 0,
   lookDragPx: 0,
   swipeTurnRad: 0,
+  lastShare: null,
+  voiceGhostIdx: null,
+  lastVoice: null,
   debugHideFurniture: false,
   floor: 1,
   x: SPAWN_1F.x,
@@ -221,8 +224,9 @@ function cacheDom() {
     'screenTitle', 'titleLang', 'diffSel', 'clockSel', 'clockNote', 'startBtn', 'btnHowto', 'btnSettingsTitle',
     'screenHowto', 'btnHowtoBack',
     'screenSettings', 'soundSel', 'setLang', 'sizeSel', 'setSens', 'sensVal', 'setDiffSel', 'setClockSel', 'clockNote2', 'btnSettingsBack', 'setAudioBody', 'setTechBody',
-    'screenGameover', 'releaseFx', 'goEyebrow', 'goTitle', 'goSub', 'goQuotaMain', 'goQuotaShort', 'goCaptured', 'goSpots', 'goFloor', 'goTime', 'goCodexList', 'btnGoRetry', 'btnGoTitle',
-    'screenClear', 'clEyebrow', 'clTitle', 'clSub', 'clCaptured', 'clSpots', 'clTime', 'clReal', 'clCodexList', 'btnClRetry', 'btnClTitle',
+    'screenGameover', 'releaseFx', 'goEyebrow', 'goTitle', 'goSub', 'goQuotaMain', 'goQuotaShort', 'goCaptured', 'goSpots', 'goFloor', 'goTime', 'goCodexList', 'btnGoRetry', 'btnGoTitle', 'btnShareGo',
+    'screenClear', 'clEyebrow', 'clTitle', 'clSub', 'clCaptured', 'clSpots', 'clTime', 'clReal', 'clCodexList', 'btnClRetry', 'btnClTitle', 'btnShareClear',
+    'btnShareTitle', 'shareToast',
   ];
   for (const id of ids) dom[id] = $(id);
 }
@@ -275,6 +279,80 @@ function updatePointerMode() {
   isTouch = isTouchDevice();
   document.body.classList.toggle('no-touch', !isTouch);
   if (dom.pcHint) dom.pcHint.classList.toggle('hidden', !(G.screen === 'playing' && !isTouch));
+}
+
+/* ------------------------------- SHARE -------------------------------- */
+// v0.8.1: subtle share button on title / clear / release.
+// Web Share API when the browser offers it, otherwise copy the link.
+const SHARE_URL = 'https://signlinkjp.github.io/pazspin-game/midnight-50/';
+let shareToastTimer = 0;
+function showShareToast(msg) {
+  if (!dom.shareToast) return;
+  dom.shareToast.textContent = msg;
+  dom.shareToast.hidden = false;
+  dom.shareToast.classList.remove('show');
+  void dom.shareToast.offsetWidth;
+  dom.shareToast.classList.add('show');
+  clearTimeout(shareToastTimer);
+  shareToastTimer = setTimeout(() => {
+    if (!dom.shareToast) return;
+    dom.shareToast.classList.remove('show');
+    setTimeout(() => { if (dom.shareToast && !dom.shareToast.classList.contains('show')) dom.shareToast.hidden = true; }, 260);
+  }, 1900);
+}
+async function copyToClipboard(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) { /* fall back to execCommand below */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+function shareTextFor(ctx) {
+  const lang = settings.lang;
+  const base = t(lang, 'share.text');
+  if (ctx === 'clear') return `${base}\n${t(lang, 'clear.title')} ${G.captured}/${G.goal || TOTAL_GHOSTS}`;
+  if (ctx === 'gameover') return `${base}\n${t(lang, 'gameover.quotaTitle')} ${G.captured}/${G.goal || TOTAL_GHOSTS}`;
+  return base;
+}
+async function shareGame(ctx = 'title') {
+  const text = shareTextFor(ctx);
+  const url = SHARE_URL;
+  G.lastShare = { ctx, url, text, method: null, result: null };
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'MIDNIGHT 50', text, url });
+      G.lastShare.method = 'web-share';
+      G.lastShare.result = 'shared';
+      return G.lastShare;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        G.lastShare.method = 'web-share';
+        G.lastShare.result = 'aborted';
+        return G.lastShare;
+      }
+      /* not supported / blocked here → fall back to URL copy */
+    }
+  }
+  const ok = await copyToClipboard(`${text}\n${url}`);
+  G.lastShare.method = 'copy';
+  G.lastShare.result = ok ? 'copied' : 'failed';
+  showShareToast(t(settings.lang, ok ? 'share.copied' : 'share.failed'));
+  return G.lastShare;
 }
 
 /* ----------------------------- HUD SYNC ------------------------------- */
@@ -431,6 +509,9 @@ function resetHintUi() {
 function startGame() {
   audio.ensure();
   audio.stopSuction();
+  audio.stopCaptureVoice(true);
+  G.voiceGhostIdx = null;
+  G.lastVoice = null;
 
   G.difficulty = settings.difficulty;
   G.diff = DIFFICULTIES[G.difficulty];
@@ -694,21 +775,139 @@ function nearbyHiddenGhost() {
 }
 
 // Pick an unobstructed actual world position within the one-metre capture range.
-function closeRevealPosition(floor, anchorX, anchorY) {
-  const heading = Math.atan2(anchorY-G.y,anchorX-G.x);
-  const anchorVisible=hasLineOfSight(floor,G.x,G.y,anchorX,anchorY);
+function closeRevealPositionFrom(px, py, floor, anchorX, anchorY, opts = {}) {
+  const heading = Math.atan2(anchorY-py,anchorX-px);
+  const anchorVisible=hasLineOfSight(floor,px,py,anchorX,anchorY);
   if(!anchorVisible)return null;
-  for (const strict of [true,false]) for (const r of [0.86,0.76,0.66,0.94,0.56]) {
+  const skipOverlap=!!opts.skipOverlap;
+  for (const strict of (opts.strictOnly ? [true] : [true,false])) for (const r of [0.86,0.76,0.66,0.94,0.56]) {
     for (let i=0;i<32;i++) {
       const a=heading +(i%2 ? 1 : -1)*Math.ceil(i/2)*TAU/32;
-      const x=G.x+Math.cos(a)*r,y=G.y+Math.sin(a)*r;
+      const x=px+Math.cos(a)*r,y=py+Math.sin(a)*r;
       if (!canStand(floor,x,y,PLAYER_RADIUS)) continue;
-      if (!hasLineOfSight(floor,G.x,G.y,x,y) || (strict&&!hasLineOfSight(floor,x,y,anchorX,anchorY))) continue;
-      if (G.ghosts.some(g=>g.state==='emerged'&&g.floor===floor&&Math.hypot(g.x-x,g.y-y)<0.45)) continue;
+      if (!hasLineOfSight(floor,px,py,x,y) || (strict&&!hasLineOfSight(floor,x,y,anchorX,anchorY))) continue;
+      if (!skipOverlap && G.ghosts.some(g=>g.state==='emerged'&&g.floor===floor&&Math.hypot(g.x-x,g.y-y)<0.45)) continue;
       return {x,y};
     }
   }
   return null;
+}
+function closeRevealPosition(floor, anchorX, anchorY) {
+  return closeRevealPositionFrom(G.x, G.y, floor, anchorX, anchorY);
+}
+
+// v0.8.1: audit that a player can walk up to a hiding anchor (spot or ghostable
+// furniture), peek through the scope in reveal range and get a close, visible
+// emergence point inside the 1 m BUSTERS range.
+function bestApproachForAnchor(an) {
+  const rad = an.r || 0;
+  const extras = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.18, 1.24];
+  let loose = null, strictOnly = null;
+  for (const extra of extras) {
+    const ring = rad + extra;
+    for (let k = 0; k < 96; k++) {
+      const ang = (k / 96) * TAU + 0.033;
+      const x = an.x + Math.cos(ang) * ring, y = an.y + Math.sin(ang) * ring;
+      if (!canStand(an.floor, x, y, PLAYER_RADIUS)) continue;
+      if (isStairsTile(an.floor, Math.floor(x), Math.floor(y)) && y < 2.05) continue;
+      if (!hasLineOfSight(an.floor, x, y, an.x, an.y)) continue;
+      const d = Math.max(0, Math.hypot(x - an.x, y - an.y) - rad);
+      if (d > REVEAL_RANGE + 1e-9) continue;
+      const strict = closeRevealPositionFrom(x, y, an.floor, an.x, an.y, { strictOnly: true, skipOverlap: true });
+      if (strict) {
+        const row = { ok: true, strict: true, d: +d.toFixed(2), stand: { x: +x.toFixed(2), y: +y.toFixed(2) }, close: { x: +strict.x.toFixed(2), y: +strict.y.toFixed(2) }, gap: +Math.hypot(strict.x - x, strict.y - y).toFixed(2) };
+        if (pointReachable(an.floor, x, y)) return row;
+        if (!strictOnly) strictOnly = row;
+      }
+      if (!loose) {
+        const any = closeRevealPositionFrom(x, y, an.floor, an.x, an.y, { skipOverlap: true });
+        if (any) loose = { ok: true, strict: false, d: +d.toFixed(2), stand: { x: +x.toFixed(2), y: +y.toFixed(2) }, close: { x: +any.x.toFixed(2), y: +any.y.toFixed(2) }, gap: +Math.hypot(any.x - x, any.y - y).toFixed(2) };
+      }
+    }
+  }
+  return strictOnly || loose || { ok: false, strict: false };
+}
+let anchorReachCache = null;
+function buildReachGrids() {
+  if (anchorReachCache) return anchorReachCache;
+  const STEP = 0.25, W = Math.ceil(MAP_W / STEP), H = Math.ceil(MAP_H / STEP);
+  const grids = {};
+  for (const floor of [1, 2]) {
+    const vis = new Uint8Array(W * H);
+    const q = [];
+    const seed = floor === 1 ? SPAWN_1F : STAIR_ARRIVAL;
+    // nearest standable cell to the floor's arrival point
+    let best = null, bestD = Infinity;
+    for (let iy = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++) {
+      const x = ix * STEP, y = iy * STEP;
+      const d = Math.hypot(x - seed.x, y - seed.y);
+      if (d >= bestD) continue;
+      if (!canStand(floor, x, y, PLAYER_RADIUS)) continue;
+      if (isStairsTile(floor, Math.floor(x), Math.floor(y)) && y < 2.05) continue;
+      best = iy * W + ix; bestD = d;
+    }
+    if (best !== null) {
+      vis[best] = 1; q.push(best);
+      for (let head = 0; head < q.length; head++) {
+        const id = q[head], x = id % W, y = (id / W) | 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const ni = ny * W + nx;
+          if (vis[ni]) continue;
+          const wx = nx * STEP, wy = ny * STEP;
+          if (!canStand(floor, wx, wy, PLAYER_RADIUS)) continue;
+          if (isStairsTile(floor, Math.floor(wx), Math.floor(wy)) && wy < 2.05) continue;
+          vis[ni] = 1; q.push(ni);
+        }
+      }
+    }
+    grids[floor] = { W, H, STEP, vis };
+  }
+  anchorReachCache = grids;
+  return grids;
+}
+function pointReachable(floor, x, y) {
+  const g = buildReachGrids()[floor];
+  if (!g) return false;
+  const ix = Math.round(x / g.STEP), iy = Math.round(y / g.STEP);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const nx = ix + dx, ny = iy + dy;
+    if (nx < 0 || ny < 0 || nx >= g.W || ny >= g.H) continue;
+    if (g.vis[ny * g.W + nx]) return true;
+  }
+  return false;
+}
+function auditAnchorAccess() {
+  const out = { spots: [], furniture: [], badSpots: [], badFurniture: [] };
+  const finish = (r, extra) => {
+    if (r.stand) r.reachable = pointReachable(extra.floor, r.stand.x, r.stand.y);
+    else r.reachable = false;
+    return r;
+  };
+  for (const s of SPOTS) {
+    const r = finish(bestApproachForAnchor({ kind: 'spot', id: s.id, idx: s.idx, x: s.x, y: s.y, floor: s.floor, r: 0, area: s.area }), { floor: s.floor });
+    r.reachableToAnchor = pointReachable(s.floor, s.x, s.y) || r.reachable;
+    const row = { kind: 'spot', id: s.id, idx: s.idx, area: s.area, floor: s.floor, x: s.x, y: s.y, ...r };
+    out.spots.push(row);
+    if (!r.ok || !r.strict || !r.reachable) out.badSpots.push(row);
+  }
+  for (const f of FURNITURE) {
+    if (!f.ghostable) continue;
+    const r = finish(bestApproachForAnchor({ kind: 'furn', id: f.id, idx: f.idx, x: f.x, y: f.y, floor: f.floor, r: f.r, area: f.area }), { floor: f.floor });
+    const row = { kind: 'furn', id: f.id, idx: f.idx, area: f.area, floor: f.floor, x: f.x, y: f.y, r: f.r, ...r };
+    out.furniture.push(row);
+    if (!r.ok || !r.strict || !r.reachable) out.badFurniture.push(row);
+  }
+  return out;
+}
+function auditCurrentGhosts() {
+  const rows = G.ghosts.map((g) => {
+    const a = ghostAnchor(g);
+    const r = bestApproachForAnchor({ kind: a.furn ? 'furn' : 'spot', id: a.furn ? a.furn.id : (a.spot ? a.spot.id : null), idx: g.idx, x: a.x, y: a.y, floor: a.floor, r: a.furn ? a.furn.r : 0, area: a.area });
+    return { ghost: g.idx, uid: g.uid, state: g.state, floor: g.floor, area: g.area, furnIdx: g.furnIdx, spotIdx: g.spotIdx, anchorX: +a.x.toFixed(3), anchorY: +a.y.toFixed(3), ...r };
+  });
+  return { total: rows.length, ok: rows.filter((x) => x.ok && x.strict).length, bad: rows.filter((x) => !x.ok || !x.strict), rows };
 }
 
 function prepareFirstGhost() {
@@ -740,7 +939,8 @@ function autoRevealNearby() {
   const g=nearbyHiddenGhost();
   if (!g) return null;
   const a=ghostAnchor(g);
-  if (!closeRevealPosition(G.floor,a.x,a.y)) return null;
+  // v0.8.1: do not refuse to reveal when the immediate close spot is tight —
+  // revealGhost() falls back to the nearest open, visible emergence point.
   if (a.spot && !a.spot.investigated) { a.spot.investigated=true; G.investigated++; }
   if (a.furn) a.furn.investigated=true;
   revealGhost(g);
@@ -938,7 +1138,7 @@ function setScope(on) {
   G.lockedGhost = null;
   G.lockGrace = 0;
   G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false; G.suctionWarn = 0;
-  if (!on) { G.suctionHeld = false; G.suctionBtn = false; audio.stopSuction(); }
+  if (!on) { G.suctionHeld = false; G.suctionBtn = false; audio.stopSuction(); G.voiceGhostIdx = null; audio.stopCaptureVoice(); }
   if (on) {
     // the overlay fades in as the gun lifts to the centre (scopeT)
     dom.scopeOverlay.classList.remove('hidden');
@@ -1040,6 +1240,9 @@ function captureGhost(g) {
   G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   G.shotFlash = 1;
   audio.stopSuction();
+  audio.stopCaptureVoice(true);
+  const vrec = audio.playCaptureVoice(g);
+  G.lastVoice = audio.lastVoice ? { ...audio.lastVoice } : { idx: g.idx, uid: g.uid, signature: vrec.signature, ok: false };
   audio.capture();
   flash('cyan');
   G.shake = Math.max(G.shake, 0.65);
@@ -1294,6 +1497,8 @@ function triggerRelease(fail) {
   dom.hiddenOverlay.classList.remove('peephole');
   G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   audio.stopSuction();
+  audio.stopCaptureVoice(true);
+  G.voiceGhostIdx = null;
   audio.stopBgm(0.4);
   audio.release();
   for (const g of G.ghosts) if (g.state === 'captured') g.state = 'released';
@@ -1336,6 +1541,8 @@ function clearGame() {
   dom.hiddenOverlay.classList.remove('peephole');
   G.suctionHeld = false; G.suctionBtn = false; G.suctionKey = false; G.suctionLatch = false; G.autoCaptureIdx = null; G.suctionRaw = false;
   audio.stopSuction();
+  audio.stopCaptureVoice(true);
+  G.voiceGhostIdx = null;
   audio.stopBgm(0.5);
   audio.clearSting();
   dom.clCaptured.textContent = `${G.captured} / ${G.goal || TOTAL_GHOSTS}`;
@@ -1629,10 +1836,13 @@ function update(dt, now) {
     const dist = Math.hypot(g.x - G.x, g.y - G.y);
     const proximity = clamp(1.22 - dist * 0.07, 0.55, 1.25);
     G.gauge += dt * (g.starter&&G.captured===0 ? 1.65 : diff.gaugeFill) * proximity / (g.starter&&G.captured===0 ? 1 : g.resist);
+    if (G.voiceGhostIdx !== g.idx) { G.voiceGhostIdx = g.idx; audio.startCaptureVoice(g); }
     audio.startSuction(1);
     audio.setSuction(G.gauge, 1);
+    audio.setCaptureVoiceGauge(G.gauge);
     if (G.gauge >= 1) captureGhost(g);
   } else {
+    if (G.voiceGhostIdx !== null) { G.voiceGhostIdx = null; audio.stopCaptureVoice(); }
     G.gauge = Math.max(0, G.gauge - dt * diff.gaugeDecay);
     audio.stopSuction();
   }
@@ -2760,6 +2970,9 @@ function bindUi() {
   dom.btnGoTitle.addEventListener('click', () => { audio.ensure(); audio.toggle(); backToTitle(); });
   dom.btnClRetry.addEventListener('click', () => { audio.ensure(); audio.toggle(); startGame(); });
   dom.btnClTitle.addEventListener('click', () => { audio.ensure(); audio.toggle(); backToTitle(); });
+  if (dom.btnShareTitle) dom.btnShareTitle.addEventListener('click', (e) => { e.preventDefault(); audio.ensure(); audio.toggle(); shareGame('title'); });
+  if (dom.btnShareClear) dom.btnShareClear.addEventListener('click', (e) => { e.preventDefault(); audio.ensure(); audio.toggle(); shareGame('clear'); });
+  if (dom.btnShareGo) dom.btnShareGo.addEventListener('click', (e) => { e.preventDefault(); audio.ensure(); audio.toggle(); shareGame('gameover'); });
 
   // Capture cut-in (tap to skip) + Codex modal open/close
   dom.cutin.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); audio.ensure(); closeCutin(); });
@@ -2942,7 +3155,7 @@ function debugFaceSpot(idx) {
 
 function installDebugApi() {
   window.__midnight50 = {
-    version: '0.8.0',
+    version: '0.8.1',
     spots: SPOTS,
     furniture: FURNITURE,
     stairs3D: STAIRS3D,
@@ -3036,6 +3249,10 @@ function installDebugApi() {
         lang: settings.lang,
         textSize: settings.textSize,
         settings: { ...settings },
+        share: G.lastShare ? { ...G.lastShare } : null,
+        shareUrl: SHARE_URL,
+        voiceGhostIdx: G.voiceGhostIdx,
+        captureVoice: G.lastVoice ? { ...G.lastVoice } : null,
       };
     },
     spotInfo(idx) {
@@ -3091,31 +3308,40 @@ function installDebugApi() {
       },
       worldCheck() { return validateWorld(SPOTS); },
       /** Stand on a valid, unobstructed spot within reveal range of a ghost's
-       *  hiding anchor (spot or furniture edge) and face it — also inside furniture. */
+       *  hiding anchor (spot or furniture edge) and face it — also inside furniture.
+       *  v0.8.1: prefers a reachable stand point that guarantees a close (<=1 m)
+       *  emergence point, so every ghost can be peeked at, locked and BUSTERS-tapped. */
       standNearAnchor(ghostIdx, maxD = 1.1) {
         const g = G.ghosts[ghostIdx];
         if (!g) return false;
         const a = ghostAnchor(g);
         const rad = a.furn ? a.furn.r : 0;
-        for (const dd of [0.9, 1.0, 1.05, 1.1, 0.8, 1.15, 1.2, 0.7, 0.6, 0.5]) {
-          if (dd > maxD) continue;
-          for (let k = 0; k < 64; k++) {
-            const ang = (k / 64) * TAU + 0.05;
-            const x = a.x + Math.cos(ang) * (dd + rad), y = a.y + Math.sin(ang) * (dd + rad);
-            if (!canStand(a.floor, x, y, PLAYER_RADIUS)) continue;
-            // never stand where the staircase would trigger (deep half: y < 2.0)
-            if (isStairsTile(a.floor, Math.floor(x), Math.floor(y)) && y < 2.05) continue;
-            if (!hasLineOfSight(a.floor, x, y, a.x, a.y)) continue;
-            G.floor = a.floor; G.x = x; G.y = y; G.angle = Math.atan2(a.y - y, a.x - x);
-            G.hidden = false; G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
-            dom.hiddenOverlay.classList.remove('show');
-            dom.hiddenOverlay.classList.remove('peephole');
-            dom.chipHidden.hidden = true;
-            G.areaId = null;
-            return { x, y, angle: G.angle, floor: a.floor, dd };
+        let pick = null, pickDd = null;
+        const best = bestApproachForAnchor({ x: a.x, y: a.y, floor: a.floor, r: rad });
+        if (best.ok && best.stand && best.d <= maxD + 1e-6) { pick = best.stand; pickDd = best.d; }
+        if (!pick) {
+          for (const dd of [0.9, 1.0, 1.05, 1.1, 0.8, 1.15, 1.2, 0.7, 0.6, 0.5]) {
+            if (dd > maxD) continue;
+            for (let k = 0; k < 64; k++) {
+              const ang = (k / 64) * TAU + 0.05;
+              const x = a.x + Math.cos(ang) * (dd + rad), y = a.y + Math.sin(ang) * (dd + rad);
+              if (!canStand(a.floor, x, y, PLAYER_RADIUS)) continue;
+              // never stand where the staircase would trigger (deep half: y < 2.0)
+              if (isStairsTile(a.floor, Math.floor(x), Math.floor(y)) && y < 2.05) continue;
+              if (!hasLineOfSight(a.floor, x, y, a.x, a.y)) continue;
+              pick = { x, y }; pickDd = dd; break;
+            }
+            if (pick) break;
           }
         }
-        return false;
+        if (!pick) return false;
+        G.floor = a.floor; G.x = pick.x; G.y = pick.y; G.angle = Math.atan2(a.y - pick.y, a.x - pick.x);
+        G.hidden = false; G.hideKind = null; G.hideFurn = null; G.hideSpot = null;
+        dom.hiddenOverlay.classList.remove('show');
+        dom.hiddenOverlay.classList.remove('peephole');
+        dom.chipHidden.hidden = true;
+        G.areaId = null;
+        return { x: G.x, y: G.y, angle: G.angle, floor: a.floor, dd: pickDd };
       },
       canStand(floor, x, y, r) { return canStand(floor, x, y, r === undefined ? PLAYER_RADIUS : r); },
       wallDistance(floor, x, y) { return wallDistance(floor, x, y); },
@@ -3182,6 +3408,18 @@ function installDebugApi() {
         return evaluateQuotas(hourFloat, captured, quotasFor(m));
       },
       ghostSprites() { return ghostSpriteStatus(); },
+      shareGame(ctx) { return shareGame(ctx || 'title'); },
+      captureVoiceRecipe(idx) { const g = G.ghosts[idx]; return g ? captureVoiceRecipe(g) : null; },
+      allCaptureVoiceRecipes() { return G.ghosts.map((g) => captureVoiceRecipe(g)); },
+      playCaptureVoice(idx) {
+        const g = G.ghosts[idx];
+        if (!g) return null;
+        const rec = audio.playCaptureVoice(g);
+        G.lastVoice = audio.lastVoice ? { ...audio.lastVoice } : null;
+        return { idx: rec.idx, signature: rec.signature, lastVoice: G.lastVoice };
+      },
+      auditAnchorAccess() { return auditAnchorAccess(); },
+      auditCurrentGhosts() { return auditCurrentGhosts(); },
       setTimeScale(v) { G.debugTimeScale = v; },
       setQuality(q) { if (renderer) renderer.setQuality(q); return renderer ? renderer.quality : null; },
       pause(b) { G.paused = !!b; },

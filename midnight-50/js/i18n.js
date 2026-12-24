@@ -1593,12 +1593,96 @@ for (const lang of Object.keys(I18N)) {
   for (const k of Object.keys(o)) I18N[lang][k] = o[k];
   I18N[lang]['clock.x3'] = '×3.0';
   I18N[lang]['hunt.nakedMarker'] = '';
-  I18N[lang]['set.version'] = 'v0.8.0 · Web';
+  I18N[lang]['set.version'] = 'v0.8.1 · Web';
 }
 
 I18N.ja['set.techBody'] = 'CC0実音源＋Web Audio合成のハイブリッド。ゴーストは全7系統の描画済み透過WebP霊画像（512px・個体ごとの色調/反転/瞬き/苦悶フレーム）＋スコープ内スペクトル処理。館・家具・HUDは100%プロシージャル Canvas/SVG・レイキャスティング2.5D。UI設計参考: OpenGame Game UI Database（opengame.io/gui）。';
 I18N.en['set.techBody'] = 'Hybrid CC0 recordings + Web Audio synthesis. Ghosts: 7 painted transparent WebP apparitions (512px · per-individual tint/mirror/blink/agony frames) with in-scope spectral processing. Mansion, furniture and HUD: 100% procedural Canvas/SVG raycasting 2.5D. UI design reference: OpenGame Game UI Database (opengame.io/gui).';
 I18N.ja['hud.found'] = '発見';
+
+/* ============================================================
+   v0.8.1 — subtle share button (Web Share API / URL copy) on the
+   title, clear and release screens.
+   ============================================================ */
+const SHARE_COPY = {
+  ja: {
+    'share.button': 'シェア',
+    'share.text': '【MIDNIGHT 50】1:00→4:00 の悪霊回収ホラー。スコープをのぞいて、館に潜むゴーストを探して捕まえろ——ブラウザで無料プレイ。',
+    'share.copied': 'URLをコピーしました',
+    'share.failed': 'コピーできませんでした',
+  },
+  en: {
+    'share.button': 'Share',
+    'share.text': 'MIDNIGHT 50 — a 1:00→4:00 ghost-hunting horror. Raise the scope, hunt down the ghosts hiding in the mansion and seal them. Free in your browser.',
+    'share.copied': 'Link copied',
+    'share.failed': 'Could not copy',
+  },
+  ko: {
+    'share.button': '공유',
+    'share.text': 'MIDNIGHT 50 — 1:00→4:00 악령 회수 호러. 스코프로 저택에 숨은 유령을 찾아 봉인하라. 브라우저에서 무료.',
+    'share.copied': '링크를 복사했습니다',
+    'share.failed': '복사하지 못했습니다',
+  },
+  'zh-CN': {
+    'share.button': '分享',
+    'share.text': 'MIDNIGHT 50——1:00→4:00 幽灵回收恐怖游戏。举起瞄准镜，搜寻并封印宅邸里潜藏的幽灵。浏览器免费游玩。',
+    'share.copied': '链接已复制',
+    'share.failed': '复制失败',
+  },
+  'zh-TW': {
+    'share.button': '分享',
+    'share.text': 'MIDNIGHT 50——1:00→4:00 幽靈回收恐怖遊戲。舉起瞄準鏡，搜尋並封印宅邸裡潛藏的幽靈。瀏覽器免費遊玩。',
+    'share.copied': '已複製連結',
+    'share.failed': '複製失敗',
+  },
+  es: {
+    'share.button': 'Compartir',
+    'share.text': 'MIDNIGHT 50: terror de caza de fantasmas de 1:00 a 4:00. Asómate con la mira, busca a los fantasmas escondidos en la mansión y séllalos. Gratis en el navegador.',
+    'share.copied': 'Enlace copiado',
+    'share.failed': 'No se pudo copiar',
+  },
+  fr: {
+    'share.button': 'Partager',
+    'share.text': 'MIDNIGHT 50 : un jeu d’horreur de chasse aux fantômes de 1h00 à 4h00. Observez à la lunette, traquez les fantômes cachés dans le manoir et scellez-les. Gratuit dans le navigateur.',
+    'share.copied': 'Lien copié',
+    'share.failed': 'Copie impossible',
+  },
+  de: {
+    'share.button': 'Teilen',
+    'share.text': 'MIDNIGHT 50 – Geisterjagd-Horror von 1:00 bis 4:00. Nimm die Optik, finde die im Anwesen versteckten Geister und versiegle sie. Kostenlos im Browser.',
+    'share.copied': 'Link kopiert',
+    'share.failed': 'Kopieren fehlgeschlagen',
+  },
+  pt: {
+    'share.button': 'Compartilhar',
+    'share.text': 'MIDNIGHT 50 — terror de caça a fantasmas das 1:00 às 4:00. Olhe pela luneta, encontre os fantasmas escondidos na mansão e sele-os. Grátis no navegador.',
+    'share.copied': 'Link copiado',
+    'share.failed': 'Não foi possível copiar',
+  },
+  vi: {
+    'share.button': 'Chia sẻ',
+    'share.text': 'MIDNIGHT 50 — kinh dị săn ma từ 1:00 đến 4:00. Ngắm qua ống ngắm, tìm và phong ấn những hồn ma ẩn trong dinh thự. Chơi miễn phí trên trình duyệt.',
+    'share.copied': 'Đã sao chép liên kết',
+    'share.failed': 'Không thể sao chép',
+  },
+  id: {
+    'share.button': 'Bagikan',
+    'share.text': 'MIDNIGHT 50 — horor berburu hantu dari 1:00 hingga 4:00. Intip lewat scope, cari dan segel hantu yang bersembunyi di rumah besar. Gratis di browser.',
+    'share.copied': 'Tautan disalin',
+    'share.failed': 'Gagal menyalin',
+  },
+  th: {
+    'share.button': 'แชร์',
+    'share.text': 'MIDNIGHT 50 — เกมสยองขวัญล่าผีเวลา 1:00→4:00 ส่องกล้องเล็ง ค้นหาและปิดผนึกผีที่ซ่อนอยู่ในคฤหาสน์ เล่นฟรีบนเบราว์เซอร์',
+    'share.copied': 'คัดลอกลิงก์แล้ว',
+    'share.failed': 'คัดลอกไม่สำเร็จ',
+  },
+};
+for (const lang of Object.keys(I18N)) {
+  const o = SHARE_COPY[lang] || SHARE_COPY.en;
+  for (const k of Object.keys(o)) I18N[lang][k] = o[k];
+  I18N[lang]['set.version'] = 'v0.8.1 · Web';
+}
 
 export const SUPPORTED_LANGS = Object.keys(I18N);
 

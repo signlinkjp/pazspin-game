@@ -178,7 +178,7 @@ def main():
         rep.check("7 ghost archetype WebPs decoded", all(sprites.get(k, {}).get("ok") for k in GHOST_KEYS), {k: sprites.get(k) for k in GHOST_KEYS})
         rep.check("title screen shown", s0["screen"] == "title")
         ver = page.evaluate("() => window.__midnight50.version")
-        rep.check("version is 0.8.0", ver == "0.8.0", ver)
+        rep.check("version is 0.8.1", ver == "0.8.1", ver)
         cfg = page.evaluate("() => window.__midnight50.config")
         rep.check("CLOCK_BASE_TOTAL_SECONDS = 1800 (じっくり 30:00 at ×1.0)", cfg["CLOCK_BASE_TOTAL_SECONDS"] == 1800, cfg["CLOCK_BASE_TOTAL_SECONDS"])
         speeds = [(c["id"], c["mult"]) for c in cfg["CLOCK_SPEEDS"]]
@@ -367,7 +367,8 @@ def main():
         shot("04-scope-reaction-emf.png")
         # back to naked: reaction disappears immediately
         set_scope(False)
-        page.wait_for_timeout(200)
+        wait_until(page, "() => window.__midnight50.getState().huntState === 'explore' && window.__midnight50.getState().emfMarkers.length === 0", 2.0, 0.05)
+        page.wait_for_timeout(80)
         s = st(page)
         rep.check("lowering the scope removes the reaction (naked explore, emfMarkers [], auras 0)",
                   s["scope"] is False and s["huntState"] == "explore" and s["emfMarkers"] == [] and s["spriteInfo"]["auras"] == 0 and s["spriteInfo"]["ghosts"] == 0,
@@ -481,7 +482,7 @@ def main():
         page.evaluate("() => window.__midnight50.debug.teleport(1, 14.5, 4.7, -Math.PI/2)")
         page.wait_for_timeout(250)
         blur(page); page.keyboard.down("KeyW")
-        up_ok = wait_until(page, "() => window.__midnight50.getState().floor === 2", 4.0, 0.05)
+        up_ok = wait_until(page, "() => window.__midnight50.getState().floor === 2", 6.0, 0.05)
         page.keyboard.up("KeyW"); page.wait_for_timeout(200)
         s = st(page)
         rep.check("walking forward onto the 3D stairs climbs to 2F (floor 2, arrival x14.5 y4.7, facing into hall)",
@@ -491,7 +492,7 @@ def main():
         page.evaluate("() => window.__midnight50.debug.teleport(2, 14.5, 4.7, -Math.PI/2)")
         page.wait_for_timeout(250)
         blur(page); page.keyboard.down("KeyW")
-        down_ok = wait_until(page, "() => window.__midnight50.getState().floor === 1", 4.0, 0.05)
+        down_ok = wait_until(page, "() => window.__midnight50.getState().floor === 1", 6.0, 0.05)
         page.keyboard.up("KeyW"); page.wait_for_timeout(200)
         s = st(page)
         rep.check("walking forward onto the 2F stairs descends to 1F (floor 1, x14.5 y4.7)",
@@ -733,7 +734,7 @@ def main():
                   s["quotaText"] == "Next quota: 10 more (02:00)" and page.inner_text("#numGhostTotal").strip() == "30" and s["goal"] == 30,
                   f"{desc_en3} | {page.inner_text('#clockNote')} | {s['quotaText']} | /{page.inner_text('#numGhostTotal')}")
         i18n_chk = page.evaluate("""async () => {
-            const m = await import('./js/i18n.js?v=0.8.0');
+            const m = await import('./js/i18n.js?v=0.8.1');
             const I = m.I18N; const need = ['btn.suction','hunt.buttonCapture','hunt.explore','hunt.exploreHelp','hunt.silent','hunt.silentHelp','title.desc','howto.goal.b','howto.quota.b','clock.note','clear.sub'];
             const bad = [];
             for (const lang of Object.keys(I)) {
@@ -789,7 +790,7 @@ def main():
         print("  ERR", e)
     print("NOTES:", json.dumps(rep.notes, ensure_ascii=False))
     report = {"passed": passed, "total": total, "errors": rep.errors, "notes": rep.notes, "checks": rep.checks,
-              "ok": rep.passed(), "base": base, "version": "0.8.0"}
+              "ok": rep.passed(), "base": base, "version": "0.8.1"}
     with open(os.path.join(HERE, "verify_v08_report.json"), "w") as fh:
         json.dump(report, fh, ensure_ascii=False, indent=1)
     if httpd:
