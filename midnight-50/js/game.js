@@ -4,6 +4,9 @@
 //  the title / how-to screens.
 // ============================================================================
 
+import './dev-guard-sdk.js';
+import { createMidnightPanel } from './dev-guard-midnight-panel.js';
+
 import {
   AREAS, FLOORS, MAP_W, MAP_H, SPAWN_1F, STAIR_ARRIVAL, PLAYER_RADIUS, wallDistance, furnitureClearance, validateWorld,
   isWalkableWorld, canStand, areaAt, isStairsTile, hasLineOfSight, tileAt,
@@ -188,6 +191,11 @@ const G = {
 
 const keys = { fwd: 0, back: 0, left: 0, right: 0, turnL: 0, turnR: 0, shift: false };
 const joy = { x: 0, y: 0, pointer: null };
+const dgProbe = createMidnightPanel({
+  getState: () => ({ screen: G.screen, paused: G.paused, floor: G.floor, captured: G.captured }),
+  getInputState: () => joy.pointer === null ? [] : [joy.pointer],
+  isControlActive: () => G.screen === 'playing' && !G.paused
+});
 
 let textures = null;
 let renderer = null;
@@ -2741,6 +2749,7 @@ function loop(now) {
   lastFrame = now;
   const dt = clamp(raw, 0.001, 0.05);
   if (G.screen === 'playing') {
+    if (dgProbe) dgProbe.sample(G.x, G.y);
     if (G.cutin) {
       // SEALED! cut-in: clock and ghosts are frozen while it is up
       tickCutin(now);
@@ -3001,6 +3010,7 @@ function bindUi() {
     joy.x = dx; joy.y = dy;
     dom.joyKnob.style.transform = `translate(${(dx * 34).toFixed(1)}px, ${(dy * 34).toFixed(1)}px)`;
   };
+  if (dgProbe) dom.joystick.setAttribute('data-dg-control', 'joystick');
   dom.joystick.addEventListener('pointerdown', (e) => {
     if (G.screen !== 'playing' || G.paused) return;
     joy.pointer = e.pointerId;
