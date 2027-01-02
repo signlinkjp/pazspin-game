@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#69d2ff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Galopebble">
+<meta name="format-detection" content="telephone=no">
+<title>Galopebble｜ガロペブル</title>
+<link rel="icon" type="image/png" href="icon-180.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="lobby">
+<header><span class="crest">G</span><b>GALOPEBBLE</b><i class="badge3d">3D</i><small>ガロペブル</small><button id="help">遊び方</button></header>
+<section class="hero"><canvas id="mural" width="1080" height="420" aria-hidden="true"></canvas><div><p>WILDLIFE FOOTBALL</p><h1>GALO<br>PEBBLE<span>.</span></h1><strong>野生のロックサッカー</strong></div></section>
+<section class="desk"><div class="top"><div><p>MATCH SETUP</p><h2>チーム編成</h2></div><button id="shuffle">おまかせ編成</button></div><div class="tabs"><button data-t="0"><i class="dot"></i>アンバー <small>自分</small></button><button data-t="1"><i class="dot"></i>ジェイド <small>CPU</small></button></div>
+<p class="hint">選手をタップして、20種から入れ替え</p><div id="players"></div><div class="top venue-head"><div><p>VENUE</p><h2>試合会場</h2></div></div><div id="venues"></div></section>
+<footer><div class="foot-info"><b>6 対 6</b><small>3分間 · 控え各3体</small></div><button id="kickoff">キックオフ</button></footer>
+</main>
+<section id="match" hidden><canvas id="pitch"></canvas><canvas id="overlay"></canvas><div id="keeper" hidden></div><div id="selected"><i class="sel-dot"></i><span id="sel-text"></span></div><div class="hud"><button id="pause" aria-label="ポーズ">Ⅱ</button><div id="score"></div><time id="clock"></time><button id="subs">交代</button></div><div id="utilities"><button id="view">標準</button><button id="sound">音 ON</button></div><output id="notice"></output><div id="pad" aria-label="移動"><em class="pd up">▲</em><em class="pd down">▼</em><em class="pd left">◀</em><em class="pd right">▶</em><i></i></div><div class="acts"><button data-act="switch">切替</button><button data-act="cross">浮き球</button><button data-act="pass">パス</button><button data-act="shootDown" class="shoot">シュート</button></div></section>
+<dialog id="modal"><div id="sheet"></div></dialog>
+<script src="motion.js"></script>
+<script src="sound.js"></script>
+<script src="art.js"></script>
+<script src="arena.js"></script>
+<script src="models.js"></script>
+<script src="scene.js"></script>
+<script src="game.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
