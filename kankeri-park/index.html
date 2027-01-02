@@ -11,10 +11,10 @@
 <meta name="format-detection" content="telephone=no">
 <title>KANKERI PARK!!｜缶蹴りパーク!! — 缶蹴り専用公園 3D</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff8a5b'/%3E%3Crect x='24' y='14' width='16' height='36' rx='4' fill='%23e8edf2'/%3E%3Crect x='24' y='24' width='16' height='10' fill='%23c0342b'/%3E%3C/svg%3E">
-<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png?v=2">
-<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2">
-<link rel="manifest" href="manifest.webmanifest?v=2">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png?v=3">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=3">
+<link rel="manifest" href="manifest.webmanifest?v=3">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <div id="app">
@@ -48,9 +48,11 @@
     <div id="overlays"></div>
     <div id="boost-badge" class="hidden">⚡ ダッシュブースト <b id="boost-num">3.5</b>s</div>
 
-    <div id="joy-zone" aria-label="移動スティック">
+    <div id="joy-zone" aria-label="移動スティック（画面左半分どこでも）">
+      <div id="joy-dock" aria-hidden="true"></div>
       <div id="joy-base"><div id="joy-ring"></div><div id="joy-knob"></div></div>
     </div>
+    <div id="joy-tip" class="hidden">👈 画面の<b>左半分どこでも</b>触れた場所がスティックになるよ</div>
 
     <div id="actions">
       <button id="btn-action" class="act primary"><span class="act-ico">🥫</span><span class="act-lbl">缶を蹴る!</span></button>
@@ -67,10 +69,11 @@
         <div class="logo-mark">🥫</div>
         <div class="logo-text">
           <h1>KANKERI<span>PARK!!</span></h1>
-          <p class="logo-jp">缶蹴りパーク!! <em>缶蹴り専用公園 3D 試作v2</em></p>
+          <p class="logo-jp">缶蹴りパーク!! <em>缶蹴り専用公園 3D 試作v3</em></p>
         </div>
       </header>
       <p id="tagline">ふつうの町内公園で、<b>鬼だけ無駄にガチ。</b></p>
+      <button id="btn-rotate" type="button">📱↻ <b>横向きで遊ぶ</b><small>スマホを横にすると、広くて操作しやすい！</small></button>
 
       <div class="opt-group" data-group="role">
         <div class="opt-title"><span class="opt-num">1</span>あそぶ役割</div>
@@ -130,7 +133,7 @@
         <button id="btn-start" disabled><span>あそぶ！</span><small id="start-sub">準備中…</small></button>
         <button id="btn-help" class="ghost">📖 あそびかた</button>
       </div>
-      <p id="lobby-note">※ このv2はCPU対戦のブラウザ試作です（オンライン4〜8人対戦は今後対応予定）。</p>
+      <p id="lobby-note">※ このv3はCPU対戦のブラウザ試作です（オンライン4〜8人対戦は今後対応予定）。縦画面でも遊べますが、<b>横画面推奨</b>。</p>
     </div>
     <div id="load-error" class="hidden">読み込みに失敗しました。ページを再読み込みしてください。</div>
   </div>
@@ -171,6 +174,6 @@
     </div>
   </div>
 </div>
-<script type="module" src="js/main.js?v=2"></script>
+<script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>

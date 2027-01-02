@@ -2,8 +2,8 @@
 // Procedural Three.js world: 8 landmarks, chalk circle & prison, fence, houses, trees, sky.
 // v2 upgrades: richer ground (textures, curb stones, tufts, leaves, pebbles, worn chalk),
 // deeper backdrop (hills, skyline, utility poles), detailed props, lamp pools & beams, cinematic time-of-day.
-import * as THREE from '../vendor/three.module.min.js?v=2';
-import { PARK, PRISON, BUSH_ZONES, BUSH_BY_ID, TUNE } from './config.js?v=2';
+import * as THREE from '../vendor/three.module.min.js?v=3';
+import { PARK, PRISON, BUSH_ZONES, BUSH_BY_ID, TUNE } from './config.js?v=3';
 
 const FONT = "'Hiragino Kaku Gothic ProN','Hiragino Sans','Noto Sans CJK JP','Noto Sans JP','IPAGothic','Yu Gothic',sans-serif";
 

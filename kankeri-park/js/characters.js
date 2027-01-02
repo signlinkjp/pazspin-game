@@ -1,7 +1,7 @@
 // KANKERI PARK!! v2 — procedural characters: cute everyday kids vs absurdly serious Oni
 // v2: hips/pelvis are fully connected (no floating legs in any pose), grounded soles + contact shadows,
 //     Oni models rebuilt with heavy detail (tactical operator / sengoku warlord), richer animation.
-import * as THREE from '../vendor/three.module.min.js?v=2';
+import * as THREE from '../vendor/three.module.min.js?v=3';
 
 const matCache = new Map();
 function mat(color, opts = {}) {

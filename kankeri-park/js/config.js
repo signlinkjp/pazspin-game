@@ -91,8 +91,9 @@ export const ONI_FLUSH = [
 ];
 
 export const TUNE = {
-  hider: { walk: 3.55, sprint: 5.45, crouch: 1.95, boostMul: 1.3, radius: 0.40, accel: 24 },
-  oni: { walk: 4.15, sprint: 5.95, radius: 0.48, accel: 22 },
+  // --- v3 balance: hider sprint is nearly oni speed; being called is no longer a death sentence ---
+  hider: { walk: 3.65, sprint: 5.75, crouch: 1.95, boostMul: 1.28, radius: 0.40, accel: 24 },
+  oni: { walk: 4.05, sprint: 5.85, radius: 0.48, accel: 22 },
   can: {
     radius: 0.15, gravity: 19, restitution: 0.52, friction: 2.4, rollFriction: 2.1,
     kickSpeed: 12.6, kickUp: 4.8, pickupDist: 1.4, returnR: 2.6,
@@ -108,11 +109,23 @@ export const TUNE = {
     lockTime2Oni: 0.55,
     lockDecay: 1.8,
     concealSenseR: 2.3,
+    searchRevealR: 8.5,   // v3: while サーチ (radar pulse) is active, concealed hiders within this radius are sensed
     searchMul: 1.4,
     searchDur: 1.4,
     searchCd: 5.0,
   },
-  call: { dur: 3.5, secureR: 4.5, cpuSecureR: 3.9, cpuReact: 0.28, calledSlow: 0.88 },
+  call: { dur: 3.6, secureR: 4.1, cpuSecureR: 3.6, cpuReact: 0.3, calledSlow: 0.96 },
+  // v3: sprint footsteps (ripples) are also HEARD by the Oni (CPU Oni investigates; the human Oni gets a 👂 hint)
+  hearing: { oniSprintR: 6.5, dur: 1.5 },
+  // v3 AI fairness knobs: guard ring around the can while prisoners wait; one rescuer at a time
+  ai: { guardRing: 8.4, guardSpeed: 1.0, guardOni0Only: true, rescueOniDist: 7.2, rescueNearest: 5.2, rescueOne: true, rescueClaimT: 9, rescueLead: 1.5, snoopDist: 4.8 },
+  // v3 per-match-size balance tiers (read by computeRules). base = 4〜5人1鬼 (no tier).
+  base: { speedMul: 0.985, lockTime: 0.45, rangeMul: 1, timeLimit: 180 },          // 5人1鬼 (default)
+  small: { speedMul: 0.92, lockTime: 0.45, rangeMul: 0.9, timeLimit: 180 },        // 4人1鬼 (3 hiders vs 1 oni)
+  big1: { speedMul: 1.05, lockTime: 0.30, rangeMul: 1.08, timeLimit: 210 },        // 6〜7人1鬼
+  big8: { speedMul: 1.07, lockTime: 0.30, rangeMul: 1.12, timeLimit: 210 },        // 8人1鬼
+  two: { speedMul: 0.8, lockTime: 0.42, rangeMul: 0.85, boostTime: 4.0, timeLimit: 165 },       // 4〜6人2鬼
+  twoBig: { speedMul: 0.93, lockTime: 0.42, rangeMul: 0.9, boostTime: 4.0, timeLimit: 180 },    // 7〜8人2鬼
   camp: { nearR: 6, bothR: 8, limit: 8, decay: 0.6, releaseAt: 4.5, cap: 12 },
   kick: { dist: 1.9, boost1: 3.5, boost2: 4.0, grace: 1.2 },
   hideTime: 4.2,
@@ -144,16 +157,26 @@ export const TOD_LABELS = { sunset: '夕暮れ', day: '放課後の快晴', twil
 export const CAMERA_LABELS = { overhead: '斜め見下ろし', chase: '三人称バック' };
 export const ROLE_LABELS = { hider: '隠れ側', oni: '鬼' };
 
+export function tierFor(settings) {
+  const n = settings.count, two = settings.oniCount === 2;
+  if (two) return n >= 7 ? { id: 'twoBig', ...TUNE.twoBig } : { id: 'two', ...TUNE.two };
+  if (n >= 8) return { id: 'big8', ...TUNE.big8 };
+  if (n >= 6) return { id: 'big1', ...TUNE.big1 };
+  if (n <= 4) return { id: 'small', ...TUNE.small };
+  return { id: 'base', ...TUNE.base };
+}
+
 export function computeRules(settings) {
   const n = settings.count;
   const two = settings.oniCount === 2;
-  const big1 = !two && n >= 6;
   const v = TUNE.vision;
+  const t = tierFor(settings);
   return {
-    timeLimit: two ? 165 : (big1 ? 210 : 180),
-    lockTime: two ? v.lockTime2Oni : (big1 ? v.lockTimeBig1Oni : v.lockTime),
-    range: v.range * (two ? v.range2OniMul : 1),
-    oniSpeedMul: big1 ? 1.06 : 1,
+    tier: t.id,
+    timeLimit: t.timeLimit,
+    lockTime: t.lockTime,
+    range: v.range * t.rangeMul,
+    oniSpeedMul: t.speedMul,
     boostTime: two ? TUNE.kick.boost2 : TUNE.kick.boost1,
     hiderCount: n - settings.oniCount,
     oniCount: settings.oniCount,

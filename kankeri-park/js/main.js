@@ -1,13 +1,13 @@
 // KANKERI PARK!! — app shell: renderer, lobby, HUD, input, cameras, overlays
-import * as THREE from '../vendor/three.module.min.js?v=2';
+import * as THREE from '../vendor/three.module.min.js?v=3';
 import {
   PARK, TUNE, HIDER_NAMES, KID_LOOKS, ONI_SKINS, TOD_LABELS, CAMERA_LABELS, ROLE_LABELS,
   computeRules, dist, clamp, lerpAngle,
-} from './config.js?v=2';
-import { createWorld } from './world.js?v=2';
-import { createKid, createOni, animateChar } from './characters.js?v=2';
-import { Game } from './game.js?v=2';
-import { audio } from './audio.js?v=2';
+} from './config.js?v=3';
+import { createWorld } from './world.js?v=3';
+import { createKid, createOni, animateChar } from './characters.js?v=3';
+import { Game } from './game.js?v=3';
+import { audio } from './audio.js?v=3';
 
 const $ = id => document.getElementById(id);
 const app = $('app');
@@ -49,7 +49,7 @@ function triggerFlash(kind = 'gold') {
 }
 
 // expose early for debugging
-window.__kankeri = { game, world, camera, renderer, audio, THREE };
+window.__kankeri = { game, world, camera, renderer, audio, THREE, TUNE };
 
 // ------------------------------------------------ settings & lobby
 const DEFAULTS = { role: 'hider', count: 5, oniCount: 1, oniSkin: 'tactical', tod: 'sunset', camera: 'overhead' };
@@ -73,8 +73,17 @@ function refreshLobbySelection() {
   const s = game.settings;
   const r = computeRules(s);
   const notes = [];
-  if (r.oniCount === 2) notes.push('2鬼バランス：鬼1人のサーチ半径−15% ／ ロック0.55秒 ／ 解放ブースト4.0秒 ／ 制限2:45');
-  else if (r.oniCount === 1 && s.count >= 6) notes.push('6〜8人1鬼バランス：鬼の足+6% ／ ロック0.38秒 ／ 制限3:30');
+  const pct = v => `${v >= 1 ? '+' : '−'}${Math.round(Math.abs(v - 1) * 100)}%`;
+  const tierNote = {
+    small: `4人1鬼バランス：鬼の足${pct(r.oniSpeedMul)} ／ 視界${r.range.toFixed(1)}m ／ 制限${fmtTime(r.timeLimit)}`,
+    base: `5人1鬼バランス：鬼の足${pct(r.oniSpeedMul)} ／ 視界${r.range.toFixed(1)}m ／ 制限${fmtTime(r.timeLimit)}`,
+    big1: `6〜7人1鬼バランス：鬼の足${pct(r.oniSpeedMul)} ／ ロック${r.lockTime.toFixed(2)}秒 ／ 視界${r.range.toFixed(1)}m ／ 制限${fmtTime(r.timeLimit)}`,
+    big8: `8人1鬼バランス：鬼の足${pct(r.oniSpeedMul)} ／ ロック${r.lockTime.toFixed(2)}秒 ／ 視界${r.range.toFixed(1)}m ／ 制限${fmtTime(r.timeLimit)}`,
+    two: `2鬼バランス：鬼の足${pct(r.oniSpeedMul)} ／ 視界${r.range.toFixed(1)}m ／ 解放ブースト${r.boostTime.toFixed(1)}秒 ／ 制限${fmtTime(r.timeLimit)}`,
+    twoBig: `7〜8人2鬼バランス：鬼の足${pct(r.oniSpeedMul)} ／ 視界${r.range.toFixed(1)}m ／ 解放ブースト${r.boostTime.toFixed(1)}秒 ／ 制限${fmtTime(r.timeLimit)}`,
+  }[r.tier];
+  notes.push(tierNote);
+  notes.push('v3公平ルール：発見後も走れば逃げ切れる（鬼とほぼ同速）／足音は6.5m以内で鬼に聞こえる');
   if (s.oniSkin === 'sengoku') notes.push('鬼スタンプ「御用！」');
   else notes.push('鬼スタンプ「確保完了。」');
   $('match-summary').innerHTML =
@@ -214,18 +223,22 @@ $('help-body').innerHTML = `
   <h3>🏃 隠れ側（Hider）</h3>
   <ul>
     <li><b>しゃがむ</b>と植え込み・藤棚の中で完全に隠れられます（🌿マーク）。植え込みの中で動くと葉っぱがガサガサ鳴ってバレるヒントに。</li>
-    <li><b>ダッシュ</b>は速いけど、足音の波紋（白いリング）が地面に出ます。</li>
+    <li><b>ダッシュ</b>は速いけど、足音の波紋（白いリング）が地面に出ます。<b>v3：その足音は鬼にも6.5m以内で聞こえます</b>（歩き・しゃがみは無音）。</li>
+    <li><b>見つかっても、まだ逃げられる！</b> v3では隠れ側のダッシュが鬼とほぼ同じ速さ（5.75 vs 5.85）。ロックオン→「発見！」から<b>3.6秒</b>逃げ切れば鬼は見失います。立ち止まらず、鬼から離れる方向へ走って逃げよう。</li>
     <li>中央サークルの<b>缶を蹴る！（カーン！）</b>と、捕虜ゾーンの仲間が全員解放＋ダッシュブースト！缶が戻るまで鬼は発見・確保できません。</li>
     <li>時間切れまで1人でも逃げ切れば隠れ側の勝ち！</li>
   </ul>
   <h3>👁 鬼（Oni）</h3>
   <ul>
-    <li>サーチライトの扇形の中・<b>14m以内</b>・遮蔽物なし・<b>0.45秒ロックオン</b>（6〜8人1鬼は0.38秒／2鬼は0.55秒）で「発見！」。</li>
-    <li>発見した相手に<b>4.5m以内</b>で近づき<b>「確保！」</b>を押すと捕虜ゾーンへ。発見から3.5秒逃げ切られると見失います。</li>
+    <li>サーチライトの扇形の中・<b>14m以内</b>（人数別に変動）・遮蔽物なし・<b>0.45秒ロックオン</b>で「発見！」（人数別：4人1鬼0.45／6人以上1鬼0.30／2鬼0.42秒）。</li>
+    <li>発見した相手に<b>4.1m以内</b>で近づき<b>「確保！」</b>を押すと捕虜ゾーンへ。発見から<b>3.6秒</b>逃げ切られると見失います。</li>
+    <li><b>📡 サーチ（レーダー）</b>：発動中は半径<b>8.5m</b>の茂みの中まで探知して、その方へライトを向けます（クールダウン5秒）。</li>
+    <li><b>👂 足音</b>：6.5m以内でダッシュされると足音が聞こえて、その方向へ様子を見に行きます。</li>
+    <li>捕虜がいる間、鬼は<b>缶の周囲8.4mを見張りながら</b>隠れ場所も順番に覗き込みます。</li>
     <li>缶が飛ばされたら<b>拾って中央サークルへ戻す</b>まで確保はできません。</li>
     <li>全員確保したら鬼の勝ち！</li>
   </ul>
-  <h3>⚖ 公平ルール</h3>
+  <h3>⚖ 公平ルール（v3）</h3>
   <ul>
     <li><b>警備エリア警告：</b>鬼が缶の6m以内に累計8秒いると警告。レーダーが20%縮小し、隠れ側に缶の方向ガイドが出ます（2鬼は2人とも8m以内だと2倍速で溜まる）。</li>
     <li>ロックオン中は足元のリングと画面で隠れ側にもお知らせ。逃げるチャンスあり。</li>
@@ -233,13 +246,14 @@ $('help-body').innerHTML = `
   </ul>
   <h3>🎮 操作</h3>
   <ul>
-    <li>スマホ：左スティック移動／右ボタン（アクション・ダッシュ・しゃがむorサーチ・カメラ）</li>
+    <li>スマホ：<b>画面の左半分どこでも</b>触れた場所にスティックが現れて移動／右のボタン（アクション・ダッシュ・しゃがむorサーチ・カメラ）は同時押しOK</li>
     <li>PC：WASD・矢印キー移動／Shiftダッシュ／Spaceアクション／Fしゃがむ・サーチ／Cカメラ／P一時停止</li>
+    <li>スマホは<b>横向き推奨</b>（ロビーの「📱↻ 横向きで遊ぶ」ボタンで全画面＋横固定を試せます。iOS Safariは端末を回すだけでOK）</li>
   </ul>
-  <p style="font-size:11px;opacity:.7">© T-maks / 缶蹴りパーク!! v2 試作 — お問い合わせ t.maks.ts@gmail.com</p>`;
+  <p style="font-size:11px;opacity:.7">© T-maks / 缶蹴りパーク!! v3 試作 — お問い合わせ t.maks.ts@gmail.com</p>`;
 $('btn-help').addEventListener('click', () => { audio.unlock(); audio.ui(); $('help').classList.remove('hidden'); });
 $('btn-help-close').addEventListener('click', () => { audio.ui(); $('help').classList.add('hidden'); });
-$('pause-rules').innerHTML = `<ul><li><b>隠れ側：</b>しゃがみで植え込みに隠れる／缶を蹴って捕虜全員解放＋ブースト</li><li><b>鬼：</b>サーチライトで0.45秒ロックオン→4.5m以内で「確保！」／缶が飛んだら拾って中央へ</li><li><b>警備エリア警告：</b>缶の近くにいすぎるとレーダー縮小</li></ul>`;
+$('pause-rules').innerHTML = `<ul><li><b>隠れ側：</b>しゃがみで植え込みに隠れる／見つかっても走れば逃げ切れる（3.6秒）／缶を蹴って捕虜全員解放＋ブースト</li><li><b>鬼：</b>サーチライトでロックオン→4.1m以内で「確保！」／📡サーチで茂みの中も探知／👂6.5m以内のダッシュ足音は聞こえる／捕虜がいると缶の周囲8.4mを見張る</li><li><b>警備エリア警告：</b>缶の近くにいすぎるとレーダー縮小</li></ul>`;
 
 // ------------------------------------------------ match flow
 function beginMatch() {
@@ -264,6 +278,8 @@ function beginMatch() {
   $('btn-sub').querySelector('.act-ico').textContent = s.role === 'hider' ? '🌿' : '📡';
   updateCamBtn();
   updateCamera(1, 0);
+  joyDockPlace();
+  showJoyTip();
   matchToken++;
 }
 
@@ -290,6 +306,9 @@ function goLobby() {
 }
 
 $('btn-start').addEventListener('click', () => { audio.unlock(); audio.ui(); beginMatch(); });
+$('btn-rotate').addEventListener('click', () => { audio.unlock(); enterLandscapeMode(); });
+document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) { tryLockLandscape(); const t = setTimeout(() => { relayoutNow(); }, 120); } });
+document.addEventListener('webkitfullscreenchange', () => { if (document.webkitFullscreenElement) setTimeout(() => relayoutNow(), 120); });
 
 // ------------------------------------------------ HUD helpers
 let toastTimer = 0, stampTimer = 0;
@@ -382,17 +401,21 @@ function updateHud(t, dt) {
   } else if (game.phase === 'hunt') {
     if (h.team === 'hider') {
       if (h.captured) { status = '🆘 捕虜ゾーンで仲間の救援を待とう'; scls = 'danger'; }
-      else if (h.called) { status = '😱 発見された！4.5m以内に近づかれると確保！'; scls = 'danger'; }
+      else if (h.called) { status = `😱 発見された！走って逃げろ！あと${Math.max(0, h.calledTimer).toFixed(1)}秒逃げ切れば見失う！`; scls = 'danger'; }
       else if (h.concealed) { status = '🌿 隠れ中（しゃがみ＋植え込み）'; scls = 'good'; }
       else if (h.boost > 0) { status = '⚡ ダッシュブースト中！'; scls = 'gold'; }
       else if (game.can.state === 'home') { status = '🥫 中央の缶を蹴ると仲間を全員解放！'; }
       else { status = '🥫 缶が飛んだ！鬼が戻すまで確保されない！'; scls = 'gold'; }
     } else {
+      let earHint = false;
+      for (const q of game.hiders) { if (q.captured || q.called || q.concealed) continue; if (q.speed >= 4.4 && dist(h.x, h.z, q.x, q.z) <= TUNE.hearing.oniSprintR) { earHint = true; break; } }
       if (game.can.state === 'loose') { status = '🚨 缶が飛ばされた！拾って中央サークルへ戻そう'; scls = 'danger'; }
       else if (game.can.state === 'carried') { status = '🥫 缶を持った！中央サークルへ戻そう'; scls = 'gold'; }
       else if (game.camp.active) { status = '🚨 警備エリア警告中：レーダー縮小'; scls = 'danger'; }
-      else if (game.hiders.some(p => p.called)) { status = '🎯 発見！4.5m以内に近づいて「確保!」'; scls = 'gold'; }
-      else { status = '🔦 サーチライトで探そう（0.45秒ロックオン）'; }
+      else if (game.hiders.some(p => p.called)) { status = `🎯 発見！${TUNE.call.secureR.toFixed(1)}m以内に近づいて「確保!」`; scls = 'gold'; }
+      else if (h.searchT > 0) { status = `📡 サーチ中：半径${TUNE.vision.searchRevealR.toFixed(1)}mの茂みの中も探知！`; scls = 'gold'; }
+      else if (earHint) { status = `👂 足音が聞こえる…${TUNE.hearing.oniSprintR.toFixed(1)}m以内に誰かいる！`; scls = 'gold'; }
+      else { status = `🔦 サーチライトで探そう（${game.rules.lockTime.toFixed(2)}秒ロックオン）`; }
     }
   } else if (game.phase === 'over') {
     status = '🏁 試合終了';
@@ -423,7 +446,7 @@ function updateHud(t, dt) {
   if (game.phase === 'hunt') {
     if (h.team === 'hider') {
       if (h.captured) lockHint = '🆘 捕虜ゾーンで待機中… 仲間の缶キックを待とう';
-      else if (h.called) { lockHint = '😱 見つかった！逃げて！！'; vig = 0.55 + 0.25 * Math.sin(t * 14); }
+      else if (h.called) { lockHint = `😱 見つかった！逃げて！！（あと${Math.max(0, h.calledTimer).toFixed(1)}秒）`; vig = 0.55 + 0.25 * Math.sin(t * 14); }
       else if (h.lock > 0.04) { lockHint = '👁 ロックオンされている！しゃがむか走って逃げて！'; vig = 0.25 + h.lock * 0.5; }
       if (!h.captured && !h.concealed) {
         let nd = 99; for (const o of game.onis) nd = Math.min(nd, dist(h.x, h.z, o.x, o.z));
@@ -709,26 +732,59 @@ window.addEventListener('blur', () => { keys.clear(); resetJoystick(); });
 
 function flashBtn(btn) { btn.classList.add('active'); setTimeout(() => btn.classList.remove('active'), 140); }
 
-const joy = { active: false, id: null, x: 0, y: 0, cx: 0, cy: 0 };
-const joyZone = $('joy-zone'), joyBase = $('joy-base'), joyKnob = $('joy-knob');
-const JOY_MAX = 44;
+// ===== v3 floating joystick: touch ANYWHERE in the left half of the screen → the stick base appears under your finger =====
+const joy = { active: false, id: null, x: 0, y: 0, cx: 0, cy: 0, max: 44 };
+const joyZone = $('joy-zone'), joyBase = $('joy-base'), joyKnob = $('joy-knob'), joyDock = $('joy-dock');
+const JOY_EXCLUDE = '#hud-top, #actions, button, #lobby, #pause, #result, #help, #rotate-hint';
+function joyDockCenter() {
+  const r = joyDock.getBoundingClientRect();
+  const bw = joyBase.offsetWidth || 128, bh = joyBase.offsetHeight || 128;
+  return { x: r.left + bw / 2, y: r.bottom - bh / 2 };
+}
+function placeJoy(cx, cy) {
+  const bw = joyBase.offsetWidth || 128, bh = joyBase.offsetHeight || 128;
+  joyBase.style.transform = `translate3d(${(cx - bw / 2).toFixed(1)}px, ${(cy - bh / 2).toFixed(1)}px, 0)`;
+}
+function joyMaxRadius() {
+  const bw = joyBase.offsetWidth || 128;
+  return Math.max(34, Math.min(52, bw * 0.4));
+}
+function joyDockPlace() {
+  if (!joyBase) return;
+  const c = joyDockCenter();
+  placeJoy(c.x, c.y);
+}
+function joyExcluded(target) {
+  if (!target || !target.closest) return false;
+  return !!target.closest(JOY_EXCLUDE);
+}
+function joyTopExcluded(x, y) {
+  const el = document.getElementById('hud-top');             // top-left status, center timer, top-right sound/pause
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4;
+}
 function joyStart(e) {
-  audio.unlock();
   if (!inMatch || paused) return;
-  if (joy.active) return;
+  if (joy.active) return;                                   // one movement finger; right-hand buttons can be pressed simultaneously
+  if (e.clientX >= window.innerWidth * 0.5) return;         // left half only
+  if (joyExcluded(e.target) || joyTopExcluded(e.clientX, e.clientY)) return;  // status / pause / buttons keep working as buttons
+  audio.unlock();
   joy.active = true; joy.id = e.pointerId;
-  const r = joyBase.getBoundingClientRect();
-  joy.cx = r.left + r.width / 2; joy.cy = r.top + r.height / 2;
+  joy.cx = e.clientX; joy.cy = e.clientY;                   // the base appears exactly where you touched
+  joy.max = joyMaxRadius();
+  joy.x = 0; joy.y = 0;
   joyZone.classList.add('active');
-  try { joyZone.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-  joyMove(e);
+  placeJoy(joy.cx, joy.cy);
+  joyKnob.style.transform = 'translate(-50%, -50%)';
+  hideJoyTip();
   e.preventDefault();
 }
 function joyMove(e) {
   if (!joy.active || e.pointerId !== joy.id) return;
   let dx = e.clientX - joy.cx, dy = e.clientY - joy.cy;
   const d = Math.hypot(dx, dy);
-  const max = JOY_MAX;
+  const max = joy.max;
   if (d > max) { dx *= max / d; dy *= max / d; }
   joy.x = dx / max; joy.y = dy / max;
   if (Math.abs(joy.x) < 0.1) joy.x = 0;
@@ -738,14 +794,25 @@ function joyMove(e) {
 }
 function resetJoystick() {
   joy.active = false; joy.id = null; joy.x = 0; joy.y = 0;
-  joyZone.classList.remove('active');
-  joyKnob.style.transform = 'translate(-50%, -50%)';
+  if (joyZone) joyZone.classList.remove('active');
+  if (joyKnob) joyKnob.style.transform = 'translate(-50%, -50%)';
+  joyDockPlace();                                          // glide back to the resting dock (bottom-left, semi-transparent)
 }
-joyZone.addEventListener('pointerdown', joyStart);
-joyZone.addEventListener('pointermove', joyMove);
-joyZone.addEventListener('pointerup', (e) => { if (e.pointerId === joy.id) resetJoystick(); });
-joyZone.addEventListener('pointercancel', (e) => { if (e.pointerId === joy.id) resetJoystick(); });
-joyZone.addEventListener('lostpointercapture', () => resetJoystick());
+window.addEventListener('pointerdown', joyStart, { capture: true, passive: false });
+window.addEventListener('pointermove', joyMove, { passive: false });
+window.addEventListener('pointerup', (e) => { if (joy.active && e.pointerId === joy.id) resetJoystick(); });
+window.addEventListener('pointercancel', (e) => { if (joy.active && e.pointerId === joy.id) resetJoystick(); });
+let joyTipTimer = 0;
+function showJoyTip() {
+  const el = $('joy-tip'); if (!el) return;
+  el.classList.add('hidden');
+  void el.offsetWidth;
+  el.classList.remove('hidden');
+  el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+  clearTimeout(joyTipTimer);
+  joyTipTimer = setTimeout(hideJoyTip, 5200);
+}
+function hideJoyTip() { const el = $('joy-tip'); if (el) el.classList.add('hidden'); clearTimeout(joyTipTimer); }
 
 // buttons (pointer events for multi-touch)
 function bindPress(btn, onDown, onUp) {
@@ -772,16 +839,41 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('gesturestart', e => e.preventDefault());
 canvas.addEventListener('pointerdown', () => audio.unlock());
 
-// Safari: address-bar / rotation changes resize the visual viewport — re-layout and redraw immediately
+// v3: landscape/portrait rotation — every rotation signal (resize / orientationchange / visualViewport / screen.orientation)
+// re-lays out + redraws AT ONCE, then again at 80/220/480/900ms (iOS Safari settles its toolbar a beat later) and
+// restarts the rAF loop if the browser paused it while rotating.
 let resizePending = false;
+let lastFrameAt = 0, rafRunning = false;
+const ROTATE_FOLLOWUPS = [80, 220, 480, 900];
 function queueResize() {
   if (resizePending) return;
   resizePending = true;
   requestAnimationFrame(() => {
     resizePending = false;
-    resize();
-    redrawNow();
+    relayoutNow();
   });
+}
+function relayoutNow() {
+  resize();
+  syncOrientationUI();
+  joyDockPlace();
+  redrawNow();
+  if (inMatch) { try { updateHud(camT, 0.016); updateOverlays(camT); } catch (e) { /* ignore */ } }
+  // watchdog: if the animation loop was suspended during rotation, restart it
+  if (!rafRunning || performance.now() - lastFrameAt > 500) { rafRunning = true; lastT = performance.now(); requestAnimationFrame(frame); }
+}
+let rotTimers = [];
+let layoutSignals = 0;
+function onOrientationMaybeChanged() {
+  layoutSignals++;
+  const now = performance.now();
+  if (now - onOrientationMaybeChanged._t < 40) return;       // dedupe (resize + orientationchange fire together)
+  onOrientationMaybeChanged._t = now;
+  for (const t of rotTimers) clearTimeout(t);
+  rotTimers = [];
+  queueResize();
+  for (const ms of ROTATE_FOLLOWUPS) rotTimers.push(setTimeout(() => { relayoutNow(); }, ms));
+  syncOrientationUI();
 }
 function redrawNow() {
   try {
@@ -790,27 +882,72 @@ function redrawNow() {
     renderer.render(scene, camera);
   } catch (e) { /* ignore */ }
 }
-window.addEventListener('resize', queueResize);
-window.addEventListener('orientationchange', () => { setTimeout(queueResize, 60); setTimeout(queueResize, 220); setTimeout(queueResize, 480); });
-if (window.visualViewport) { window.visualViewport.addEventListener('resize', queueResize); window.visualViewport.addEventListener('scroll', queueResize); }
-window.addEventListener('pageshow', queueResize);
+window.addEventListener('resize', onOrientationMaybeChanged);
+window.addEventListener('orientationchange', onOrientationMaybeChanged);
+if (window.visualViewport) { window.visualViewport.addEventListener('resize', onOrientationMaybeChanged); window.visualViewport.addEventListener('scroll', queueResize); }
+if (window.screen && window.screen.orientation && window.screen.orientation.addEventListener) window.screen.orientation.addEventListener('change', onOrientationMaybeChanged);
+window.addEventListener('pageshow', () => { relayoutNow(); onOrientationMaybeChanged(); });
 window.addEventListener('focus', queueResize);
-document.addEventListener('visibilitychange', () => { if (document.hidden && inMatch && game.phase === 'hunt') setPaused(true); else if (!document.hidden) queueResize(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && inMatch && game.phase === 'hunt') setPaused(true); else if (!document.hidden) onOrientationMaybeChanged(); });
+
+// ===== v3 landscape helpers =====
+function isLandscape() { return window.innerWidth >= window.innerHeight; }
+function isCoarsePhone() { return Math.min(window.innerWidth, window.innerHeight) <= 500 && Math.max(window.innerWidth, window.innerHeight) <= 1000; }
+// try to lock to landscape once we are in fullscreen (Android Chrome / installed PWA); iOS Safari simply has no such API → ignore
+function tryLockLandscape() {
+  try {
+    if (screen.orientation && typeof screen.orientation.lock === 'function' && (document.fullscreenElement || navigator.standalone)) {
+      screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch (e) { /* ignore */ }
+}
+function enterLandscapeMode() {
+  audio.unlock();
+  const el = document.documentElement;
+  try {
+    if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().then(() => tryLockLandscape()).catch(() => {});
+    else if (el.webkitRequestFullscreen && !document.webkitFullscreenElement) { el.webkitRequestFullscreen(); setTimeout(tryLockLandscape, 120); }
+    else tryLockLandscape();
+  } catch (e) { /* ignore */ }
+  setTimeout(() => {
+    syncOrientationUI();
+    if (!isLandscape()) showToast('📱↻ スマホを横向きにしてください（横向き推奨）', '', 2200);
+  }, 350);
+}
+function syncOrientationUI() {
+  const rot = $('btn-rotate');
+  if (rot) rot.style.opacity = isLandscape() ? '0.5' : '1';
+  document.body.classList.toggle('is-landscape', isLandscape());
+  document.body.classList.toggle('is-portrait', !isLandscape());
+}
 
 // prevent iOS Safari pinch-zoom / double-tap zoom on the game surface
 document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 let lastTouchEnd = 0;
-document.addEventListener('touchend', (e) => { const now = Date.now(); if (now - lastTouchEnd < 320) e.preventDefault(); lastTouchEnd = now; }, { passive: false });
+document.addEventListener('touchend', (e) => { const now = Date.now(); if (now - lastTouchEnd < 320 && e.cancelable) e.preventDefault(); lastTouchEnd = now; }, { passive: false });
 
+const lastGoodSize = { w: 844, h: 390 };
+function viewportSize() {
+  let w = app.clientWidth || window.innerWidth || 0, h = app.clientHeight || window.innerHeight || 0;
+  if (!w || !h) { // transient 0×0 while the device rotates: fall back to screen / last known good size
+    w = w || window.innerWidth || (window.screen && window.screen.width) || lastGoodSize.w;
+    h = h || window.innerHeight || (window.screen && window.screen.height) || lastGoodSize.h;
+  }
+  if (w < 80 || h < 80) { w = lastGoodSize.w; h = lastGoodSize.h; }
+  lastGoodSize.w = w; lastGoodSize.h = h;
+  return { w, h };
+}
 function resize() {
-  const w = app.clientWidth || window.innerWidth, h = app.clientHeight || window.innerHeight;
+  const { w, h } = viewportSize();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
   // keep the canvas backing store in sync with the visible area on iOS Safari
   canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  document.documentElement.style.setProperty('--vw', w + 'px');
+  document.documentElement.style.setProperty('--vh', h + 'px');
 }
 
 function combineInputs() {
@@ -832,6 +969,7 @@ let testInputOverride = null;
 let lastT = performance.now();
 let camT = 0;
 function frame(now) {
+  rafRunning = true; lastFrameAt = performance.now();
   requestAnimationFrame(frame);
   let dt = (now - lastT) / 1000; lastT = now;
   if (dt > 0.06) dt = 0.06;
@@ -883,8 +1021,9 @@ function boot() {
   game.buildPreview();
   resetJoystick();
   updateSoundBtn();
+  syncOrientationUI();
   refreshLobbySelection();
-  requestAnimationFrame((t) => { lastT = t; frame(t); });
+  requestAnimationFrame((t) => { lastT = t; rafRunning = true; lastFrameAt = performance.now(); frame(t); });
 }
 boot();
 
@@ -937,6 +1076,18 @@ window.__kankeri.debug = {
   pressSearch() { game.pressSearch(); },
   toggleCamera, setCamera(mode) { if (game.settings.camera !== mode) toggleCamera(); },
   setFrozen(v) { simFrozen = !!v; },
+  joy() {
+    const br = joyBase.getBoundingClientRect(), kr = joyKnob.getBoundingClientRect();
+    return { active: joy.active, id: joy.id, x: joy.x, y: joy.y, cx: joy.cx, cy: joy.cy, max: joy.max,
+      base: { x: +(br.left + br.width / 2).toFixed(1), y: +(br.top + br.height / 2).toFixed(1), w: br.width, h: br.height },
+      knob: { x: +(kr.left + kr.width / 2).toFixed(1), y: +(kr.top + kr.height / 2).toFixed(1) }, activeCls: joyZone.classList.contains('active') };
+  },
+  relayout() { relayoutNow(); },
+  layoutSignals() { return layoutSignals; },
+  dashTouches() { return dashTouches; },
+  rulesFor(partial) { return computeRules({ ...game.settings, ...(partial || {}) }); },
+  viewport() { return { w: window.innerWidth, h: window.innerHeight, cw: canvas.width, ch: canvas.height, cssW: canvas.style.width, cssH: canvas.style.height, aspect: camera.aspect, appW: app.clientWidth, appH: app.clientHeight, landscape: isLandscape() }; },
+  simMatch(settings, opts) { return game.simulate(settings || {}, opts || {}); },
   pause(v) { setPaused(!!v); },
   state() {
     const g = game;

@@ -1,5 +1,5 @@
 // KANKERI PARK!! v2 — world-space effects: volumetric searchlight, can, shockwaves, sparks, ripples, confetti
-import * as THREE from '../vendor/three.module.min.js?v=2';
+import * as THREE from '../vendor/three.module.min.js?v=3';
 
 // ---------- searchlight: ground fan (vertex-alpha) + volumetric light cone from the Oni's visor
 export function createSector(colorHex) {

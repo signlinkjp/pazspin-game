@@ -1,11 +1,11 @@
 // KANKERI PARK!! — simulation (players, AI, can physics, vision/lock, anti-camping) + 3D sync
-import * as THREE from '../vendor/three.module.min.js?v=2';
+import * as THREE from '../vendor/three.module.min.js?v=3';
 import {
   PARK, PRISON, PRISON_SEATS, FREED_SPOTS, BUSH_ZONES, HIDE_SPOTS, ONI_PATROL, ONI_FLUSH,
   TUNE, HIDER_NAMES, KID_LOOKS, ONI_SKINS, computeRules, insideBush, dist, clamp, lerpAngle, angleDiff,
-} from './config.js?v=2';
-import { createKid, createOni, animateChar } from './characters.js?v=2';
-import { createSector, createCanMesh, createRipplePool, createConfettiPool, createCanWarnRing, createGroundRing, createShockwavePool, createSparkPool } from './fx.js?v=2';
+} from './config.js?v=3';
+import { createKid, createOni, animateChar } from './characters.js?v=3';
+import { createSector, createCanMesh, createRipplePool, createConfettiPool, createCanWarnRing, createGroundRing, createShockwavePool, createSparkPool } from './fx.js?v=3';
 
 const TAU = Math.PI * 2;
 
@@ -33,6 +33,10 @@ export class Game {
     this.preview = null;
     this._seatCursor = 0;
     this.aiEnabled = true;
+    this.autoplay = false;   // headless simulation: every player is AI-driven (no human)
+    this.silent = false;     // headless simulation: no UI events / sound
+    this.simTrace = null;
+    this.lastWinner = null;
 
     // can
     this.can = { state: 'home', x: 0, y: 0.16, z: 0, vx: 0, vy: 0, vz: 0, carrier: null, rot: new THREE.Euler(), spinAxis: new THREE.Vector3(1, 0, 0), restT: 0, bounces: 0 };
@@ -55,7 +59,7 @@ export class Game {
   }
 
   on(name, fn) { this.handlers[name] = fn; }
-  emit(name, data) { const f = this.handlers[name]; if (f) f(data); }
+  emit(name, data) { if (this.silent) return; const f = this.handlers[name]; if (f) f(data); }
 
   // ================================================ LOBBY PREVIEW
   buildPreview() {
@@ -121,20 +125,23 @@ export class Game {
     this.camp = { t: 0, active: false };
     this.stats = { kicks: 0, captures: 0, rescues: 0, campWarns: 0 };
     this._seatCursor = 0;
+    this._rescue = null;
     this.endFreeze = 0;
+    this.lastWinner = null;
     this.ripples.clear(); this.confetti.clear(); this.shockwaves.clear(); this.sparks.clear();
     this.resetCan();
     this.camYaw = 0;
 
     // spot assignment for CPU hiders (spread across landmarks)
     const spotOrder = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
+    if (this._rng) { for (let q = spotOrder.length - 1; q > 0; q--) { const j = Math.floor(this._rng() * (q + 1)); const tt = spotOrder[q]; spotOrder[q] = spotOrder[j]; spotOrder[j] = tt; } }
     const hiderTotal = s.count - s.oniCount;
     let kidIdx = 0;
     let cpuSpotI = 0;
 
     // ---- Oni
     for (let i = 0; i < s.oniCount; i++) {
-      const isHuman = s.role === 'oni' && i === 0;
+      const isHuman = !this.autoplay && s.role === 'oni' && i === 0;
       const mesh = createOni(s.oniSkin);
       this.scene.add(mesh);
       const p = {
@@ -143,28 +150,41 @@ export class Game {
         crouch: false, sprint: false, boost: 0, grace: 0, captured: false, called: false, calledTimer: 0, calledBy: null,
         lock: 0, lockById: null, kickT: 0, searchT: 0, searchCd: 0, concealed: false, inBush: null,
         rippleT: 0, stepT: 0, mesh, sector: null, radius: TUNE.oni.radius, oniIndex: i,
-        ai: { mode: 'patrol', wp: 0, pause: 0, scanBase: 0, scanDir: 1, think: 0, stuckT: 0, sideT: 0, sideDir: 1, lockTarget: null, lastSeen: null, lastSeenT: 0, searchT: 0, order: [], target: null },
+        ai: { mode: 'patrol', wp: 0, pause: 0, scanBase: 0, scanDir: 1, think: 0, stuckT: 0, sideT: 0, sideDir: 1, lockTarget: null, lastSeen: null, lastSeenT: 0, searchT: 0, order: [], target: null, heard: null, sense: null, guardA: null, guarding: false, guardOrder: [] },
       };
       // searchlight sector
       const color = ONI_SKINS[s.oniSkin].glow;
       const sector = createSector(color);
       this.scene.add(sector.group);
       p.sector = sector;
-      // patrol order: mix patrol & flush points; offset per oni
+      // v3 patrol order: inspect every hiding place from ~6m (radar search flushes concealed hiders from a fair distance)
+      // with a patrol ring post every 4 spots; offset per oni so two Onis cover different spots
+      const snoops = this.buildSnoopPoints();
       const order = [];
-      for (let k = 0; k < 8; k++) {
-        const idx = (k + i * 4) % 8;
-        order.push(ONI_PATROL[idx]);
-        order.push(ONI_FLUSH[(idx + i * 4) % 8]);
+      for (let k = 0; k < 16; k++) {
+        if (k % 4 === 0) order.push(ONI_PATROL[(k / 4 + i * 4) % 8]);
+        order.push(snoops[(k + i * 8) % 16]);
       }
+      if (this._rng) { const ro = Math.floor(this._rng() * order.length); for (let q = 0; q < ro; q++) order.push(order.shift()); }
       p.ai.order = order;
+      // v3 guard route: alternate a guard post on the ring around the can (outside the 6m anti-camp zone) with a flush point out in the park
+      const guardOrder = [];
+      for (let k = 0; k < 16; k++) {
+        if (k % 4 === 0) {
+          const ang = (k / 4) * Math.PI / 4 + (i % 2 ? Math.PI / 8 : 0);
+          guardOrder.push({ x: Math.sin(ang) * TUNE.ai.guardRing, z: Math.cos(ang) * TUNE.ai.guardRing, guard: true });
+        }
+        guardOrder.push(snoops[(k + i * 8) % 16]);
+      }
+      if (this._rng) { const ro = Math.floor(this._rng() * guardOrder.length); for (let q = 0; q < ro; q++) guardOrder.push(guardOrder.shift()); }
+      p.ai.guardOrder = guardOrder;
       this.players.push(p); this.onis.push(p);
       if (isHuman) this.human = p;
     }
 
     // ---- Hiders
     for (let i = 0; i < hiderTotal; i++) {
-      const isHuman = s.role === 'hider' && i === 0;
+      const isHuman = !this.autoplay && s.role === 'hider' && i === 0;
       const lookIdx = (kidIdx++ + (s.role === 'hider' ? 1 : 0)) % KID_LOOKS.length;
       const mesh = createKid(KID_LOOKS[lookIdx]);
       this.scene.add(mesh);
@@ -210,6 +230,30 @@ export class Game {
     this.warnRing.set(false, 0);
     this.ownRing.visible = false;
     this.buildPreview();
+  }
+
+  // v3: "snoop" points — a fair 5.8m stand-off spot with clear sight of each hiding place (used by the CPU Oni patrol)
+  buildSnoopPoints() {
+    if (this._snoops) return this._snoops;
+    const out = [];
+    const D = TUNE.ai.snoopDist || 5.8;
+    for (const s of HIDE_SPOTS) {
+      let bx = s.x, bz = s.z;
+      const base = Math.atan2(-s.x, -s.z); // toward the park center
+      for (const off of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2, 1.5, -1.5, 1.8, -1.8, 2.2, -2.2, 2.6, -2.6]) {
+        const a = base + off;
+        let px = s.x + Math.sin(a) * D, pz = s.z + Math.cos(a) * D;
+        if (Math.abs(px) > PARK.halfW - 0.8 || Math.abs(pz) > PARK.halfD - 0.8) continue;
+        const r = this.resolveCircle(px, pz, 0.5); px = r.x; pz = r.z;
+        const dd = Math.hypot(px - s.x, pz - s.z);
+        if (dd < 4.0 || dd > D + 1.8) continue;
+        if (this.rayBlocked(px, pz, s.x, s.z)) continue;
+        bx = px; bz = pz; break;
+      }
+      out.push({ x: bx, z: bz, sx: s.x, sz: s.z, spot: s.id });
+    }
+    this._snoops = out;
+    return out;
   }
 
   // ================================================ PHYSICS HELPERS
@@ -386,7 +430,7 @@ export class Game {
     let freed = 0;
     for (const p of this.hiders) {
       if (p.captured) {
-        p.captured = false; p.called = false; p.lock = 0; p.lockById = null; p.seat = null;
+        p.captured = false; p.called = false; p.lock = 0; p.lockById = null; p.seat = null; p.calledAt = null; p.calledDist = null;
         const spot = FREED_SPOTS[freed % FREED_SPOTS.length];
         p.x = spot.x; p.z = spot.z; p.vx = 0; p.vz = 0;
         p.yaw = Math.atan2(-p.x, -p.z);
@@ -437,6 +481,10 @@ export class Game {
 
   callHider(oni, hider) {
     hider.called = true; hider.calledTimer = TUNE.call.dur; hider.calledBy = oni.id; hider.lock = 0; hider.lockById = null;
+    hider.calledAt = this.elapsed; hider.calledDist = dist(oni.x, oni.z, hider.x, hider.z);
+    // v3: a hider reacts the instant they are spotted — jumps up from the bush and bolts (no crouch-stumble reaction delay)
+    hider.crouch = false; if (hider.ai) hider.ai.think = 0;
+    const _T = this.simTrace; if (_T) { _T.calls++; _T.callDist.push(hider.calledDist); _T.callT.push(this.elapsed); const md = hider.ai ? (hider.ai.mode || '?') : 'human'; _T.callModes[md] = (_T.callModes[md] || 0) + 1; if (_T.records) { hider._rec = { d0: +hider.calledDist.toFixed(2), t: +this.elapsed.toFixed(1), id: hider.id, mode: md, outcome: 'open' }; _T.records.push(hider._rec); } }
     this.audio.called();
     this.emit('called', { oni, hider });
   }
@@ -444,6 +492,7 @@ export class Game {
   secure(oni, hider) {
     if (hider.captured || !hider.called || this.can.state !== 'home' || this.phase !== 'hunt') return false;
     hider.captured = true; hider.called = false; hider.lock = 0; hider.lockById = null; hider.boost = 0; hider.grace = 0; hider.crouch = false;
+    { const _T = this.simTrace; if (_T) { _T.captures++; _T.capDelay.push(hider.calledAt != null ? this.elapsed - hider.calledAt : null); if (hider._rec && hider._rec.outcome === 'open') { hider._rec.outcome = 'captured'; hider._rec.dt = +(this.elapsed - (hider.calledAt || 0)).toFixed(2); hider._rec.dEnd = +dist(oni.x, oni.z, hider.x, hider.z).toFixed(2); } } }
     const seat = PRISON_SEATS[Math.min(this._seatCursor, PRISON_SEATS.length - 1)];
     this._seatCursor++;
     hider.seat = seat;
@@ -465,6 +514,7 @@ export class Game {
   endMatch(winner) {
     if (this.phase === 'over') return;
     this.phase = 'over';
+    this.lastWinner = winner;
     const alive = this.hiders.filter(p => !p.captured).length;
     this.audio.whistle(false);
     this.emit('end', { winner, alive, stats: { ...this.stats }, timeLeft: Math.max(0, this.timeLeft) });
@@ -501,7 +551,7 @@ export class Game {
     // --- AI decisions
     for (const p of this.players) {
       if (p.captured) continue;
-      if (p.isHuman) this.updateHumanControl(p);
+      if (p.isHuman && !this.autoplay) this.updateHumanControl(p);
       else if (!this.aiEnabled) { p.aiMove = null; }
       else if (p.team === 'hider') this.aiHider(p, dt);
       else this.aiOni(p, dt);
@@ -541,6 +591,7 @@ export class Game {
         p.calledTimer -= dt;
         if (p.calledTimer <= 0) {
           p.called = false; p.lock = 0; p.lockById = null;
+          { const _T = this.simTrace; if (_T) { _T.escapes++; _T.escDelay.push(p.calledAt != null ? this.elapsed - p.calledAt : null); if (p._rec && p._rec.outcome === 'open') { p._rec.outcome = 'escaped'; p._rec.dt = +(this.elapsed - (p.calledAt || 0)).toFixed(2); let nd = 99; for (const o of this.onis) nd = Math.min(nd, dist(o.x, o.z, p.x, p.z)); p._rec.dEnd = +nd.toFixed(2); p._rec.escX = +p.x.toFixed(1); p._rec.escZ = +p.z.toFixed(1); } } }
           this.emit('lost', { hider: p });
         }
       }
@@ -571,6 +622,9 @@ export class Game {
 
     // --- vision & locks (only during hunt)
     this.updateVision(dt);
+
+    // --- v3: sprint footsteps are heard by the Oni
+    this.updateHearing(dt);
 
     // --- anti-camping
     this.updateCamp(dt);
@@ -779,7 +833,7 @@ export class Game {
           const dx = h.x - o.x, dz = h.z - o.z;
           const d = Math.hypot(dx, dz);
           if (d > range) continue;
-          if (h.concealed && d > v.concealSenseR) continue;
+          if (h.concealed && d > v.concealSenseR && !(o.searchT > 0 && d <= v.searchRevealR)) continue;
           if (d > 0.55) {
             const dot = (dx * fx + dz * fz) / d;
             if (dot < cosHalf) continue;
@@ -816,6 +870,41 @@ export class Game {
       if (!h._lockAdvanced) {
         h.lock = Math.max(0, h.lock - dt * v.lockDecay);
         if (h.lock <= 0) { h.lock = 0; h.lockById = null; }
+      }
+    }
+  }
+
+  // ================================================ HEARING (v3)
+  // Sprint footsteps (the white sound ripples) are audible to the Oni: a CPU Oni within hearing.oniSprintR
+  // turns toward the sound and investigates. Crouching / walking is silent. Equal information for a human Oni (HUD 👂 hint in main.js).
+  updateHearing(dt) {
+    if (this.phase !== 'hunt') return;
+    const r = TUNE.hearing.oniSprintR;
+    if (!r) return;
+    for (const o of this.onis) {
+      if (o.isHuman) continue;
+      if (o.ai.lockTarget) continue;         // already looking right at someone
+      if (o.ai.mode === 'chase') continue;   // busy chasing
+      let best = null, bd = 1e9;
+      for (const h of this.hiders) {
+        if (h.captured || h.called || h.concealed) continue;
+        if (h.speed < 4.4) continue;         // only sprinting footsteps make noise
+        const d = dist(o.x, o.z, h.x, h.z);
+        if (d > r || d >= bd) continue;
+        bd = d; best = h;
+      }
+      if (best) o.ai.heard = { x: best.x, z: best.z, t: this.time, id: best.id };
+      else if (o.ai.heard && this.time - o.ai.heard.t > TUNE.hearing.dur) o.ai.heard = null;
+      // v3 radar sense: while searching, a concealed hider inside the reveal bubble is pinged → the Oni turns its light toward it
+      if (o.searchT > 0) {
+        let sn = null, sd = 1e9;
+        for (const h of this.hiders) {
+          if (h.captured || !h.concealed) continue;
+          const d = dist(o.x, o.z, h.x, h.z);
+          if (d > TUNE.vision.searchRevealR || d >= sd) continue;
+          sd = d; sn = h;
+        }
+        if (sn) o.ai.sense = { x: sn.x, z: sn.z, t: this.time, id: sn.id };
       }
     }
   }
@@ -895,12 +984,12 @@ export class Game {
         // flee to a far spot (prefer bush)
         ai.mode = 'flee';
         ai.fleeSpot = this.pickSafeSpot(p, onis, ai.spot);
-      } else if (capturedCount > 0 && canHome && oniToCenter > 7.2 && ai.cooldown <= 0 && nearestD > 5.2) {
-        // hero run: kick the can to free teammates!
-        ai.mode = 'rescue';
+      } else if (capturedCount > 0 && canHome && oniToCenter > TUNE.ai.rescueOniDist && ai.cooldown <= 0 && nearestD > TUNE.ai.rescueNearest && this.rescueRaceOk(p, distCan, oniToCenter) && !this.rescueBusy(p)) {
+        // hero run: kick the can to free teammates! (v3: one rescuer at a time, only when the guard is far enough)
+        ai.mode = 'rescue'; this._rescue = { id: p.id, t: this.time }; if (this.simTrace) this.simTrace.rescueRuns++;
       } else if (ai.cooldown <= 0 && canHome && !p.called && this.elapsed > 14 && nearestD > 6.5 && oniToCenter > 9 && capturedCount === 0 && Math.random() < 0.012) {
         // occasional sneaky kick attempt late in the round
-        ai.mode = 'rescue';
+        ai.mode = 'rescue'; this._rescue = { id: p.id, t: this.time }; if (this.simTrace) this.simTrace.rescueRuns++;
       } else if (ai.mode !== 'hide' && ai.mode !== 'arrive') {
         ai.mode = 'hide';
       }
@@ -922,11 +1011,18 @@ export class Game {
     }
     if (ai.mode === 'flee') {
       p.crouch = false;
+      // v3: when actually spotted (or the Oni is right behind), run STRAIGHT AWAY from the Oni first.
+      // v2 ran to a "safe" hiding spot that was often sideways/toward the Oni, so the Oni closed in before the 3.6s call ran out.
+      if ((p.called || nearestD < 8.5) && nearestOni) {
+        const away = this.pickEscapeTarget(p, nearestOni);
+        this.steerHider(p, away.x, away.z, true, dt, 0.3);
+        return;
+      }
       const tgt = ai.fleeSpot || ai.spot;
       if (!tgt) { p.aiMove = null; return; }
       const d = dist(p.x, p.z, tgt.x, tgt.z);
       if (d < 0.4) {
-        if (nearestD > 7.5) { p.crouch = true; p.aiMove = null; ai.mode = tgt.bush ? 'hide' : 'hide'; ai.spot = tgt; ai.fleeSpot = null; }
+        if (nearestD > 7.5) { p.crouch = true; p.aiMove = null; ai.mode = 'hide'; ai.spot = tgt; ai.fleeSpot = null; }
         else { ai.fleeSpot = this.pickSafeSpot(p, onis, tgt); this.steerHider(p, ai.fleeSpot.x, ai.fleeSpot.z, true, dt, 1.0); }
       } else this.steerHider(p, tgt.x, tgt.z, true, dt, 1.0);
       return;
@@ -945,6 +1041,55 @@ export class Game {
       p.crouch = false;
       this.steerHider(p, spot.x, spot.z, this.phase === 'hiding' || d > 4, dt);
     }
+  }
+
+  // v3: direct escape vector — try headings around "straight away from the Oni" (15° steps) and pick the one
+  // that keeps the largest separation after a short look-ahead (runs along the fence instead of into it, avoids walls)
+  pickEscapeTarget(p, oni) {
+    const LIMX = PARK.halfW - 0.9, LIMZ = PARK.halfD - 0.9;
+    const T = 1.6;
+    const sp = TUNE.hider.sprint * TUNE.call.calledSlow * T;
+    const baseAng = Math.atan2(p.x - oni.x, p.z - oni.z);
+    let best = null, bestScore = -1e9;
+    for (let k = -7; k <= 7; k++) {
+      const ang = baseAng + k * (Math.PI / 12);
+      const dx = Math.sin(ang), dz = Math.cos(ang);
+      let reach = 0;
+      for (let st = sp; st >= 1.0; st -= 0.6) {
+        const ex = clamp(p.x + dx * st, -LIMX, LIMX), ez = clamp(p.z + dz * st, -LIMZ, LIMZ);
+        if (Math.hypot(ex - p.x, ez - p.z) < st - 0.8) continue;          // would leave the park
+        if (this.rayBlocked(p.x, p.z, ex, ez)) continue;                   // prop / building in the way
+        reach = st; break;
+      }
+      const ex = clamp(p.x + dx * reach, -LIMX, LIMX), ez = clamp(p.z + dz * reach, -LIMZ, LIMZ);
+      const od = Math.hypot(ex - oni.x, ez - oni.z) || 1;
+      const move = Math.min(od * 0.6, TUNE.oni.sprint * T);
+      const ox = oni.x + (ex - oni.x) / od * move, oz = oni.z + (ez - oni.z) / od * move;
+      const sep = Math.hypot(ex - ox, ez - oz) - Math.abs(k) * 0.1;
+      if (sep > bestScore) { bestScore = sep; best = { x: p.x + dx * Math.max(reach, 3.5), z: p.z + dz * Math.max(reach, 3.5) }; }
+    }
+    return best || { x: p.x, z: p.z };
+  }
+
+  // v3: a CPU hider only dashes for the can when it can actually beat the Oni there (otherwise it keeps hiding —
+  // a human rescuer would make the same read: don't sprint into the guard's searchlight for nothing)
+  rescueRaceOk(p, distCan, oniToCenter) {
+    const lead = TUNE.ai.rescueLead;
+    if (!lead) return true;
+    const etaH = Math.max(0, distCan - TUNE.kick.dist + 0.15) / TUNE.hider.sprint;
+    const etaO = Math.max(0, oniToCenter - 1.0) / (TUNE.oni.sprint * this.rules.oniSpeedMul);
+    return (etaO - etaH) > lead;
+  }
+
+  // v3: only one CPU hider runs for the can at a time (others keep hiding instead of piling into the Oni's cone)
+  rescueBusy(p) {
+    if (!TUNE.ai.rescueOne) return false;
+    const r = this._rescue;
+    if (!r || r.id === p.id) return false;
+    if (this.time - r.t > TUNE.ai.rescueClaimT) return false;
+    const q = this.hiders.find(h => h.id === r.id);
+    if (!q || q.captured || q.ai.mode !== 'rescue') return false;
+    return true;
   }
 
   pickSafeSpot(p, onis, exclude) {
@@ -1005,18 +1150,42 @@ export class Game {
         ai.mode = 'chase'; tx = ai.lockTarget.x; tz = ai.lockTarget.z; sprint = ai.lockTarget.lock > 0.15;
       } else if (ai.lastSeen && this.time - ai.lastSeenT < 1.1) {
         ai.mode = 'chase'; tx = ai.lastSeen.x; tz = ai.lastSeen.z; sprint = true;
+      } else if (ai.heard && this.time - ai.heard.t < TUNE.hearing.dur && dist(p.x, p.z, ai.heard.x, ai.heard.z) > 0.8) {
+        // v3: heard sprint footsteps → walk toward the sound and sweep the light there
+        ai.mode = 'investigate'; tx = ai.heard.x; tz = ai.heard.z; sprint = false;
+        ai.pause = 0; ai.guarding = false;
       } else {
         // patrol / flush route
         if (ai.mode !== 'patrol') { ai.mode = 'patrol'; ai.pause = 0; }
-        const wp = ai.order[ai.wp % ai.order.length];
+        // v3: while prisoners wait in the chalk box, guard the can — circle at guardRing radius (outside the 6m anti-camp zone)
+        const guarding = TUNE.ai.guardRing > 0 && this.can.state === 'home' && this.hiders.some(h => h.captured) && this.camp.t < TUNE.camp.limit - 1.5 && (!TUNE.ai.guardOni0Only || p.oniIndex === 0);
+        let wp;
+        if (guarding) {
+          // v3 guard route: guard post on the ring around the can ⇄ flush point out in the park (scan + radar pulse at each stop)
+          wp = ai.guardOrder[ai.wp % ai.guardOrder.length];
+          ai.guarding = true;
+        } else {
+          ai.guarding = false;
+          wp = ai.order[ai.wp % ai.order.length];
+        }
         tx = wp.x; tz = wp.z;
         const d = dist(p.x, p.z, tx, tz);
         if (ai.pause > 0) {
           ai.pause -= dt; shouldMove = false;
-          // sweeping scan while paused
-          if (ai.scanBase === null) ai.scanBase = p.yaw;
-          const targetYaw = ai.scanBase + Math.sin((1.6 - ai.pause) * 3.2) * 0.95;
-          p.yaw = lerpAngle(p.yaw, targetYaw, Math.min(1, dt * 5));
+          // sweeping scan while paused — v3: at a snoop point face the hiding place and sweep the light across it ("覗き込み")
+          if (ai.scanBase === null || ai.scanBase === undefined) {
+            if (wp && wp.sx !== undefined) { ai.scanBase = Math.atan2(wp.sx - p.x, wp.sz - p.z); ai.scanAmp = 0.5; }
+            else {
+              let ns = null, nd = 9.5;
+              for (const s of HIDE_SPOTS) { const dd = dist(p.x, p.z, s.x, s.z); if (dd < nd) { nd = dd; ns = s; } }
+              ai.scanBase = ns ? Math.atan2(ns.x - p.x, ns.z - p.z) : p.yaw;
+              ai.scanAmp = ns ? 0.5 : 0.95;
+            }
+          }
+          let targetYaw = ai.scanBase + Math.sin((1.6 - ai.pause) * 3.2) * (ai.scanAmp || 0.95);
+          // v3: radar ping → turn the searchlight onto the sensed shape in the bush
+          if (ai.sense && this.time - ai.sense.t < 0.3) targetYaw = Math.atan2(ai.sense.x - p.x, ai.sense.z - p.z);
+          p.yaw = lerpAngle(p.yaw, targetYaw, Math.min(1, dt * (ai.sense && this.time - ai.sense.t < 0.3 ? 9 : 5)));
           if (ai.pause <= 0) { ai.wp++; ai.scanBase = null; }
           // occasional radar pulse
           if (ai.pause > 0.25 && ai.pause < 0.35 && p.searchCd <= 0) this.startSearch(p);
@@ -1024,11 +1193,11 @@ export class Game {
           return;
         }
         if (d < 0.7) {
-          ai.pause = 1.25; ai.scanBase = p.yaw; p.aiMove = null;
+          ai.pause = 1.25; ai.scanBase = null; p.aiMove = null;
           return;
         }
         // never camp the center
-        if (this.camp.t > 3.2 && dist(p.x, p.z, 0, 0) < 8.6) {
+        if (!ai.guarding && this.camp.t > 3.2 && dist(p.x, p.z, 0, 0) < 8.6) {
           let ni = 0, nd = 1e9;
           for (let i = 0; i < ONI_PATROL.length; i++) { const q = ONI_PATROL[i]; const dd = dist(p.x, p.z, q.x, q.z); if (dd < nd) { nd = dd; ni = i; } }
           tx = ONI_PATROL[ni].x; tz = ONI_PATROL[ni].z; sprint = true;
@@ -1059,6 +1228,38 @@ export class Game {
     p.aiMove = { dx, dz, sprint };
     // sweep head/cone a little while walking
     p.yaw = lerpAngle(p.yaw, Math.atan2(dx, dz), Math.min(1, dt * 4.2)) + Math.sin(this.time * 2.1 + p.oniIndex * 2) * 0.004;
+  }
+
+  // ================================================ HEADLESS SIMULATION (AI vs AI, no rendering / no audio / no UI events)
+  // Runs one complete match synchronously at 60 Hz and returns the outcome + chase trace.
+  simulate(settings = {}, opts = {}) {
+    const dt = 1 / 60;
+    const maxT = opts.maxTime || 420;
+    const prevAudio = this.audio, prevSilent = this.silent, prevAuto = this.autoplay, prevRng = this._rng;
+    this._rng = mulberry32((opts.seed != null ? opts.seed : Math.floor(Math.random() * 1e9)) + 1);
+    this.audio = SILENT_AUDIO; this.silent = true; this.autoplay = true;
+    this.simTrace = { calls: 0, escapes: 0, captures: 0, callDist: [], capDelay: [], escDelay: [], callT: [], callModes: {}, rescueRuns: 0, kicksFreeing: 0, records: opts.records ? [] : null };
+    this.startMatch({ role: 'hider', ...settings });
+    this.human = null;
+    let steps = 0;
+    const maxSteps = Math.round(maxT / dt);
+    while ((this.phase === 'hiding' || this.phase === 'hunt') && steps < maxSteps) { this.update(dt); steps++; }
+    if (this.phase !== 'over') { this.endMatch('hiders'); }
+    const T = this.simTrace;
+    const avg = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : 0; };
+    const out = {
+      winner: this.lastWinner, elapsed: +(this.elapsed).toFixed(2), hiding: TUNE.hideTime,
+      timeLeft: +Math.max(0, this.timeLeft).toFixed(2),
+      captures: this.stats.captures, rescues: this.stats.rescues, kicks: this.stats.kicks, campWarns: this.stats.campWarns,
+      alive: this.hiders.filter(p => !p.captured).length, hiders: this.hiders.length, onis: this.onis.length,
+      aliveInfo: this.hiders.filter(p => !p.captured).map(p => { let bi = -1, bd = 99; HIDE_SPOTS.forEach((h, i) => { const d = dist(p.x, p.z, h.x, h.z); if (d < bd) { bd = d; bi = i; } }); return { id: p.id, spot: HIDE_SPOTS[bi].id, d: +bd.toFixed(1), x: +p.x.toFixed(1), z: +p.z.toFixed(1), mode: p.ai.mode, crouch: !!p.crouch, conceal: !!p.concealed }; }),
+      calls: T.calls, callCaptures: T.captures, callEscapes: T.escapes,
+      avgCallDist: +avg(T.callDist).toFixed(2), avgCapDelay: +avg(T.capDelay).toFixed(2), avgEscDelay: +avg(T.escDelay).toFixed(2),
+      callDist: T.callDist.map(v => +v.toFixed(2)), callT: T.callT.map(v => +v.toFixed(1)), callModes: T.callModes, rescueRuns: T.rescueRuns, records: T.records || undefined,
+    };
+    this.simTrace = null; this.audio = prevAudio; this.silent = prevSilent; this.autoplay = prevAuto; this.lastWinner = null; this._rng = prevRng;
+    this.clearPlayers(); this.resetCan(); this.phase = 'lobby'; this.buildPreview();
+    return out;
   }
 
   // ================================================ ACTION STATE (for HUD buttons)
@@ -1199,7 +1400,8 @@ export class Game {
     const d = dist(h.x, h.z, p.x, p.z);
     if (h.team === 'oni') {
       // Oni sees hiders only inside the searchlight cone, within range, with clear line-of-sight
-      if (p.concealed && d > TUNE.vision.concealSenseR) return false;
+      // v3: an active radar search (サーチ) also reveals concealed hiders inside searchRevealR
+      if (p.concealed && d > TUNE.vision.concealSenseR && !(h.searchT > 0 && d <= TUNE.vision.searchRevealR)) return false;
       const half = h.searchT > 0 ? TUNE.vision.halfAngleSearch : TUNE.vision.halfAngle;
       const range = this.rules.range * (this.camp.active ? TUNE.vision.campRangeMul : 1);
       if (p.called) {
@@ -1223,6 +1425,8 @@ export class Game {
   }
 }
 
+const SILENT_AUDIO = new Proxy({}, { get: () => () => {} });
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const _v1 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 
