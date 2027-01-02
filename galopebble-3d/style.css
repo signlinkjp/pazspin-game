@@ -222,3 +222,11 @@ body.in-match{overflow:hidden;overscroll-behavior:none;touch-action:none}
   #kickoff{padding:10px 30px;font-size:17px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ===== v6: manual kickoff button (shown while play is waiting for the user's tap) ===== */
+#play{position:absolute;left:50%;top:58%;transform:translate(-50%,-50%);z-index:14;display:flex;align-items:center;justify-content:center;gap:10px;min-height:62px;padding:12px 34px 12px 26px;border-radius:999px;border:4px solid #ffffff;background:linear-gradient(180deg,#ffe266 0%,#ffb12b 52%,#ff8a1e 100%);color:#4a2600;font-size:24px;font-weight:900;letter-spacing:.06em;line-height:1;white-space:nowrap;box-shadow:0 0 0 3px #123a52,0 7px 0 3px #123a52,0 14px 26px #0e3a5255,inset 0 2px 0 #fff8c8;text-shadow:0 1px 0 #fff3b8;animation:kickPulse 1.5s ease-in-out infinite;touch-action:manipulation}
+#play .play-ico{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#123a52;color:#ffe066;font-size:15px;line-height:1;padding-left:3px;text-shadow:none;flex:none}
+#play:active{transform:translate(-50%,-50%) translateY(3px);box-shadow:0 0 0 3px #123a52,0 4px 0 3px #123a52,0 8px 16px #0e3a5244}
+@keyframes kickPulse{0%,100%{box-shadow:0 0 0 3px #123a52,0 7px 0 3px #123a52,0 14px 26px #0e3a5255,0 0 0 0 #ffd166cc}50%{box-shadow:0 0 0 3px #123a52,0 7px 0 3px #123a52,0 14px 26px #0e3a5255,0 0 0 13px #ffd16600}}
+@media(max-height:450px){#play{top:54%;min-height:54px;font-size:20px;padding:9px 28px 9px 20px;gap:8px}#play .play-ico{width:28px;height:28px;font-size:13px}}
+@media(max-width:370px){#play{font-size:21px;padding:11px 28px 11px 20px}}

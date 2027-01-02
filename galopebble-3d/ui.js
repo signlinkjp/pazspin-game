@@ -86,12 +86,15 @@ function mural(){const c=$('mural'),g=c.getContext('2d');const sky=g.createLinea
 function guide(){modal('遊び方',s=>{['岩を相手ゴールに入れよう。アンバーは右に攻めます。','左パッドで移動。シュートは長押しで強く。守備中はボールに近い味方へ自動で切り替わります。手動で変えたいときは「切替」。','ボタンの色：オレンジ＝シュート、コーラル＝奪う、緑＝パス、水色＝浮き球、白＝切替。','パスは味方の方向へドラッグ。浮き球はドラッグの方向と長さで着地点を決め、離すと蹴ります。タップだけなら味方を自動で狙います。','GKが岩を止めてもプレーは止まりません。カメラはそのまま。スティック（またはパスボタンのドラッグ）で方向を選び、「パス」か「浮き球」で味方へ出します。','カーソルはチーム色：アンバーはオレンジの三角、ジェイドは水色のダイヤ。白いリングと二重の矢印が操作中の選手です。','「標準」をタップすると近距離、全体の順に視点が変わります。音は「音 ON」で切り替えられます。','交代は出る選手と控えを選んで予約。次のプレー停止時に交代します。','キーボードは矢印で移動、Zでパス、Vで浮き球、Xでシュート、Cで切替。横向き推奨。'].forEach(v=>s.append(node('p',v)));done(s)})}
 $('help').onclick=guide;
 function lobby(){stadium.play(false);resumeOnClose=false;if($('modal').open)$('modal').close();game?.destroy();game=null;$('match').hidden=true;$('lobby').hidden=false;document.body.classList.remove('in-match');render()}
-function begin(){$('view').textContent='標準';stadium.play(true);stadium.effect("whistle");if(game)game.destroy();$('lobby').hidden=true;$('match').hidden=false;document.body.classList.add('in-match');lastHud={};
+function begin(){$('view').textContent='標準';stadium.play(true);stadium.effect("whistle");if(game)game.destroy();$('lobby').hidden=true;$('match').hidden=false;document.body.classList.add('in-match');$('play').hidden=true;lastHud={};
   scoreT0=node('span','アンバー');scoreT0.className='tm t0';scoreMid=node('strong','0 – 0');scoreT1=node('span','ジェイド');scoreT1.className='tm t1';
   $('score').replaceChildren(scoreT0,scoreMid,scoreT1);
   const pitch=$('pitch');pitch.width=1200;pitch.height=780;
   game=startGame(pitch,teams.map(t=>t.slice()),venue,h=>{lastHud=h;updateControls(h)},score=>{stadium.play(false);modal('試合終了',s=>{s.append(node('p','アンバー　'+score.join('  –  ')+'　ジェイド'),node('h2',score[0]===score[1]?'引き分け':score[0]>score[1]?'アンバーの勝利':'ジェイドの勝利'),button('編成に戻る',lobby))})});}
-$('kickoff').onclick=begin;$('pause').onclick=()=>{stadium.play(false);game.pause(true);modal('タイム',s=>{done(s,'試合に戻る');s.append(button('試合を終了して編成に戻る',lobby))},true)};
+$('kickoff').onclick=begin;
+// v6: the only way to start / restart play is this button (tap, click, Enter or Space).
+function tapKickoff(){if(!game)return;if(game.kickoff&&game.kickoff())stadium.effect('whistle');}
+$('play').onclick=tapKickoff;$('pause').onclick=()=>{stadium.play(false);game.pause(true);modal('タイム',s=>{done(s,'試合に戻る');s.append(button('試合を終了して編成に戻る',lobby))},true)};
 $('subs').onclick=()=>{stadium.play(false);game.pause(true);let slot=lastHud.active??0;const roster=lastHud.roster?.[0]||teams[0];const show=()=>modal('選手交代',s=>{s.append(node('p','① ピッチから出る選手'));const a=node('div');a.className='row';roster.slice(0,6).forEach((id,i)=>{const b=button(coords[i]+' '+names[id],()=>{slot=i;show()});if(slot===i)b.className='active';a.append(b)});s.append(a,node('p','② 入る選手を選んで予約'));roster.slice(6).forEach((id,i)=>s.append(button(names[id],()=>{game.sub(slot,6+i);$('modal').close()})));done(s)},true);show()};
 const pad=$('pad'),stick=pad.firstElementChild;let finger=null;
 function steer(e){const r=pad.getBoundingClientRect(),x=(e.clientX-r.left-r.width/2)/(r.width*.36),y=(e.clientY-r.top-r.height/2)/(r.height*.36),m=Math.max(1,Math.hypot(x,y));game?.move(x/m,y/m);stick.style.transform='translate('+x/m*r.width*.2+'px,'+y/m*r.width*.2+'px)'}
@@ -115,15 +118,19 @@ function updateControls(h){
   const shoot=document.querySelector('.shoot');
   // v5: when a lob/cross is arriving in the active player's aerial zone the big button reads シュート and pulses → tap for ヘディング！
   // During the goal celebration all action buttons rest until the next kickoff.
+  // v6: while waiting for the manual キックオフ tap everything also rests and the big キックオフ button is shown.
   const celebrating=!!h.goal;
+  const waiting=!!h.waiting;
+  const resting=celebrating||waiting;
+  $('play').hidden=!waiting;
   const shooting=!!h.keeper||!!h.attack||!!h.heading||celebrating;
   shoot.querySelector('.lbl').textContent=shooting?'シュート':'奪う';
   shoot.classList.toggle('tackle',!shooting);
   shoot.setAttribute('aria-label',shooting?'シュート':'奪う');
-  shoot.disabled=!!h.keeper||celebrating;
-  shoot.classList.toggle('ready',(!!h.attack||!!h.heading)&&!h.keeper&&!celebrating);
-  document.querySelector('[data-act=switch]').disabled=h.attack||h.keeper||celebrating;
-  for(const k of ['cross','pass']){const b=document.querySelector('[data-act='+k+']');b.disabled=!h.attack||celebrating;b.classList.toggle('ready',!!h.attack&&!celebrating);}
+  shoot.disabled=!!h.keeper||resting;
+  shoot.classList.toggle('ready',(!!h.attack||!!h.heading)&&!h.keeper&&!resting);
+  document.querySelector('[data-act=switch]').disabled=h.attack||h.keeper||resting;
+  for(const k of ['cross','pass']){const b=document.querySelector('[data-act='+k+']');b.disabled=!h.attack||resting;b.classList.toggle('ready',!!h.attack&&!resting);}
   if(!h.keeper)return;
   const tray=$('keeper');
   const to=coords[h.keeperChoice]+' '+names[h.roster[0][h.keeperChoice]];
@@ -167,7 +174,7 @@ for(const b of actionButtons){
   b.onlostpointercapture=b.onpointercancel=e=>stop(e,false);
 }
 const keys=new Set();function keyMove(){game?.move(Number(keys.has('ArrowRight'))-Number(keys.has('ArrowLeft')),Number(keys.has('ArrowDown'))-Number(keys.has('ArrowUp')))}
-onkeydown=e=>{if(!game||$('modal').open)return;const k=e.key.toLowerCase();if(e.key.startsWith('Arrow')){e.preventDefault();keys.add(e.key);keyMove()}else if(!e.repeat&&k==='v')game.direct('cross',0,0);else if(!e.repeat&&['z','x','c'].includes(k))game.action(({z:'pass',x:'shootDown',c:'switch'})[k])};onkeyup=e=>{keys.delete(e.key);if(game&&!$('modal').open){if(e.key.startsWith('Arrow'))keyMove();if(e.key.toLowerCase()==='v')game.release();if(e.key.toLowerCase()==='x')game.action('shootUp')}};document.addEventListener('visibilitychange',()=>{if(document.hidden&&game&&!$('modal').open){keys.clear();game.move(0,0);$('pause').click()}});
+onkeydown=e=>{if(!game||$('modal').open)return;const k=e.key.toLowerCase();if((e.key==='Enter'||e.key===' '||k==='enter')&&game.isWaiting&&game.isWaiting()){e.preventDefault();if(!e.repeat)tapKickoff();return}if(e.key.startsWith('Arrow')){e.preventDefault();keys.add(e.key);keyMove()}else if(!e.repeat&&k==='v')game.direct('cross',0,0);else if(!e.repeat&&['z','x','c'].includes(k))game.action(({z:'pass',x:'shootDown',c:'switch'})[k])};onkeyup=e=>{keys.delete(e.key);if(game&&!$('modal').open){if(e.key.startsWith('Arrow'))keyMove();if(e.key.toLowerCase()==='v')game.release();if(e.key.toLowerCase()==='x')game.action('shootUp')}};document.addEventListener('visibilitychange',()=>{if(document.hidden&&game&&!$('modal').open){keys.clear();game.move(0,0);$('pause').click()}});
 window.__galopebble={get game(){return game},get lastHud(){return lastHud},get stadium(){return stadium}};
 render();mural();
 

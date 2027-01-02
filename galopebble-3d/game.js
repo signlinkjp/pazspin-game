@@ -35,18 +35,27 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   const HEIGHTS = traits.map((t,id)=>animalInfo(id,t[5]*GALOPEBBLE_ANIMAL_SCALE).top);
   const homes = [[.036,.5],[.24,.29],[.23,.71],[.43,.5],[.57,.24],[.56,.76]];
   const players = [], scores = [0,0], trail = [], sparks = [];
-  const ball = {x:600,y:center,z:0,vx:0,vy:0,vz:0,spin:0};
+  const ball = {x:600,y:center,z:0,vx:0,vy:0,vz:0,spin:0,spinV:0,px:600,py:center,pz:0,pspin:0};
   let active=3, remaining=180, elapsed=0, paused=false, finished=false, disposed=false;
+  // v6: manual kickoff — the match starts / restarts ONLY when the user taps the キックオフ button (or Enter/Space).
+  let waiting=true;
   let possession=null, lastTouch=0, exclusive=0, claimTeam=-1, passTarget=null;
   let stick={x:0,y:0}, charge=-1, notice="", noticeUntil=0, stoppage=0, pending=null, cpuSubAt=58;
   let autoSwitches=0, manualSwitches=0, switchCooldown=0, manualHold=0, passLock=0, switchLog=[];
   // v5: goal celebration sequence (余韻), buffered header press, header HUD flag, last header kick, last kicker (scorer credit)
   let goalShow=null, headBuf=0, headHint=false, lastHeader=null, lastKicker=null, lastLabel=null;
   let frame=0, prev=0, debt=0, hudTime=-1, nextTrail=0, renderCount=0;
+  const STEP=1/60, candBuf=[];
+  let lastAlpha=1;
   for(let team=0;team<2;team++) for(let slot=0;slot<6;slot++){
     players.push({team,slot,id:teams[team][slot],x:0,y:0,vx:0,vy:0,
-      angle:team*Math.PI,phase:slot*.9,cool:0,hold:0,decision:0,fatigue:0});
+      angle:team*Math.PI,phase:slot*.9,cool:0,hold:0,decision:0,fatigue:0,
+      // v6 smoothing fields: angular velocity, smoothed input strength, smoothed gait pace, idle-breath clock, previous-step pose (for render interpolation)
+      angVel:0,intS:0,paceS:0,breath:slot*.7+team*1.3,contact:0,headAnim:0,px:0,py:0,pa:team*Math.PI,pph:slot*.9});
   }
+  // v6: reused render-side copies (interpolated between the last two fixed simulation steps) — no per-frame allocation.
+  const viewP=players.map(()=>({team:0,slot:0,id:0,x:0,y:0,vx:0,vy:0,angle:0,phase:0,pace:0,paceS:0,contact:0,breath:0,jumpZ:0,cheer:0,cheerPace:0,headAnim:0}));
+  const viewBall={x:0,y:0,z:0,vx:0,vy:0,vz:0,spin:0};
   let aim=null,keeperChoice=1,keeperHigh=false,keeperDir={x:1,y:0};
   let viewNow={cx:600,cy:center,scale:1,distance:1550,width:1200,height:780,ratio:1};
   const keeperHasRock=()=>possession===players[0];
@@ -102,7 +111,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     return best && bestScore>=0.60 ? best : null;
   }
   function direct(kind,x,y){
-    if(paused||disposed||finished||stoppage>0||goalShow||!possession)return false;
+    if(paused||disposed||finished||waiting||stoppage>0||goalShow||!possession)return false;
     const high=kind==='cross',length=Math.hypot(x,y);
     if(keeperHasRock()){
       // Keeper keeps play live: the stick (or a drag on the pass button) only chooses the direction.
@@ -194,7 +203,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     hud(true);
   }
   function direct(kind,x,y){
-    if(paused||disposed||finished||stoppage>0||goalShow||!possession)return false;
+    if(paused||disposed||finished||waiting||stoppage>0||goalShow||!possession)return false;
     const high=kind==='cross',length=Math.hypot(x,y);
     if(keeperHasRock()){
       // Keeper keeps play live: the stick (or a drag on the pass button) only chooses the direction.
@@ -237,7 +246,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   function hud(force=false){
     if(!force && hudTime===Math.ceil(remaining)) return;
     hudTime=Math.ceil(remaining);
-    onHud?.({time:hudTime,score:scores.slice(),active,notice,keeper:keeperHasRock(),keeperChoice,keeperHigh,attack:possession?.team===0,possTeam:possession?possession.team:-1, heading:headHint||headBuf>0, goal:goalShow?goalShow.phase:null, roster:teams.map(t=>t.slice()),pendingSub:pending?.slice()||null});
+    onHud?.({time:hudTime,score:scores.slice(),active,notice,keeper:keeperHasRock(),keeperChoice,keeperHigh,attack:possession?.team===0,possTeam:possession?possession.team:-1, heading:headHint||headBuf>0, goal:goalShow?goalShow.phase:null, waiting, roster:teams.map(t=>t.slice()),pendingSub:pending?.slice()||null});
   }
   function message(value, seconds=1.6){
     notice=value; noticeUntil=elapsed+seconds; hud(true);
@@ -268,19 +277,26 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     hud(true);
   }
+  // v6: remember the pose at the start of each fixed step so the renderer can interpolate between steps.
+  function snapPrev(){
+    for(const p of players){p.px=p.x;p.py=p.y;p.pa=p.angle;p.pph=p.phase;}
+    ball.px=ball.x;ball.py=ball.y;ball.pz=ball.z;ball.pspin=ball.spin;
+  }
   function reset(team, label){
     const changed=changes();
     players.forEach(p=>{
       const [hx,hy]=homes[p.slot];
       p.x=p.team===0?left+1000*hx:right-1000*hx; p.y=top+565*hy;
       p.vx=p.vy=p.cool=0; p.angle=p.team*Math.PI;
+      p.angVel=0; p.intS=0; p.paceS=0; p.contact=0; p.headAnim=0; p.jumpZ=0; p.cheer=0; p.cheerPace=0;
     });
     const starter=players[team*6+3];
     starter.x=600-direction(team)*15; starter.y=center;
     players[(1-team)*6+3].x=600+direction(team)*92;
-    ball.x=600;ball.y=center;trail.length=0;give(starter);
+    ball.x=600;ball.y=center;ball.z=0;ball.spin=0;ball.spinV=0;trail.length=0;give(starter);
     exclusive=.75;claimTeam=team;stoppage=.86; charge=-1;
     message(label+(changed?" ・ 選手交代":""),1.7);
+    snapPrev();
   }
   function kick(p,dx,dy,power,lift,target=null){
     const length=Math.hypot(dx,dy)||1;dx/=length;dy/=length;
@@ -381,24 +397,39 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     exclusive=.85;claimTeam=taking;stoppage=.48;trail.length=0;
     message((endLine?(corner?"コーナー":"ゴールクリアランス"):"キックイン")+(changed?" ・ 選手交代":""),1.2);
   }
+  // v6: shortest-angle turn with rate + acceleration limits and smoothed angular velocity — replaces the v5 bang-bang angle snap.
+  function turnToward(p,want,maxRate,accel,dt){
+    const delta=Math.atan2(Math.sin(want-p.angle),Math.cos(want-p.angle));
+    const targetRate=clamp(delta*9,-maxRate,maxRate);
+    p.angVel=clamp((p.angVel||0)+clamp(targetRate-(p.angVel||0),-accel*dt,accel*dt),-maxRate,maxRate);
+    let step=p.angVel*dt;
+    if(Math.abs(step)>Math.abs(delta)&&step*delta>0){step=delta*.88;p.angVel*=.35;}
+    p.angle+=step;
+    return delta;
+  }
   function moveToward(p,dx,dy,strength,dt){
     const [speed,accel,turn]=traits[p.id];
     const intensity=clamp(strength,0,1);
-    let speedGoal=speed*intensity*(1-p.fatigue*.22);
-    let delta=Math.atan2(dy,dx)-p.angle;
-    delta=Math.atan2(Math.sin(delta),Math.cos(delta));
+    // v6: ease the requested strength (digital stick flicks, AI target changes) so speed ramps in and out instead of snapping.
+    p.intS=clamp((p.intS||0)+(intensity-(p.intS||0))*(1-Math.exp(-dt*16)),0,1);
+    const want=p.intS;
+    let speedGoal=speed*want*(1-p.fatigue*.22);
     const hop=p.id===16 || p.id===17;
-    const airborne=hop && !footCycle(p.id,p.phase,intensity,false,false).planted;
-    if(intensity>.025){
-      p.angle+=clamp(delta,-turn*dt,turn*dt)*(airborne?.18:1);
+    const airborne=hop && !footCycle(p.id,p.phase,want,false,false).planted;
+    if(want>.03 && (Math.abs(dx)+Math.abs(dy))>1e-4){
+      const delta=turnToward(p,Math.atan2(dy,dx),turn*(airborne?.18:1),turn*11*(airborne?.18:1),dt);
       speedGoal*=.38+.62*Math.max(0,Math.cos(delta));
+    }else{
+      p.angVel=(p.angVel||0)*Math.max(0,1-dt*10);
     }
     const targetX=Math.cos(p.angle)*speedGoal,targetY=Math.sin(p.angle)*speedGoal;
-    const ax=targetX-p.vx,ay=targetY-p.vy,n=Math.hypot(ax,ay)||1;
-    const t=Math.min(1,(speedGoal>8?accel:accel*1.6)*dt/n);
-    p.vx+=ax*t;p.vy+=ay*t;
+    const ax=targetX-p.vx,ay=targetY-p.vy,n=Math.hypot(ax,ay);
+    if(n>1e-4){
+      const t=Math.min(1,(speedGoal>8?accel:accel*1.45)*dt/n);
+      p.vx+=ax*t;p.vy+=ay*t;
+    }
     p.x=clamp(p.x+p.vx*dt,left+5,right-5);p.y=clamp(p.y+p.vy*dt,top+4,bottom-4);
-    const pace=Math.hypot(p.vx,p.vy)/speed;
+    const pace=Math.min(1,Math.hypot(p.vx,p.vy)/speed);
     const cycle=gait(p.id,pace);
     p.phase+=Math.PI*2*Math.hypot(p.vx,p.vy)*dt/(cycle.stride*traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE/103);
     p.contact=Math.max(0,(p.contact||0)-dt);
@@ -411,7 +442,8 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   function cpu(p,press,dt){
     const sign=direction(p.team), goal=p.team===0?right:left, own=p.team===0?left:right;
     if(p===possession){
-      const nearest=Math.min(...players.filter(q=>q.team!==p.team).map(q=>dist(p,q)));
+      let nearest=1e9;
+      for(let i=0;i<players.length;i++){const q=players[i]; if(q.team!==p.team){const d=dist(p,q); if(d<nearest)nearest=d;}}
       if(p.decision<=0){
         if(Math.abs(goal-p.x)<238 && Math.abs(center-p.y)<162){
           const keeper=players[(1-p.team)*6];
@@ -431,11 +463,15 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       if(!possession && ball.vx*sign < -80 && Math.abs(ball.x-own)<350){
         const intercept=clamp((p.x-ball.x)/ball.vx,0,.55);
         const targetY=clamp(ball.y+ball.vy*intercept,center-56,center+56);
-        // Goalkeepers shuffle across the line without turning their backs to play.
-        const shift=clamp(targetY-p.y,-175*dt,175*dt);
-        p.y+=shift;p.x+=(own+sign*20-p.x)*dt*6;
-        p.angle=p.team*Math.PI;p.phase+=Math.abs(shift)*.24;
-        p.vy=shift/dt;p.vx=0;
+        // Goalkeepers shuffle across the line without turning their backs to play (v6: eased, speed-capped shuffle).
+        p.intS=1;
+        let dy=(targetY-p.y)*(1-Math.exp(-dt*8)); dy=clamp(dy,-175*dt,175*dt);
+        let dx=(own+sign*20-p.x)*(1-Math.exp(-dt*6)); dx=clamp(dx,-140*dt,140*dt);
+        p.x+=dx;p.y+=dy;p.vx=dx/dt;p.vy=dy/dt;
+        const da=Math.atan2(Math.sin(p.team*Math.PI-p.angle),Math.cos(p.team*Math.PI-p.angle));
+        p.angle+=clamp(da,-6*dt,6*dt);
+        p.phase+=Math.abs(dy)*.24;
+        p.contact=Math.max(0,(p.contact||0)-dt);
       }else if(near && (!possession || possession.team!==p.team)) steer(p,ball.x,ball.y,dt);
       else steer(p,own+sign*(18+Math.min(36,Math.abs(ball.x-own)*.06)),clamp(ball.y,center-46,center+46),dt);
       return;
@@ -460,11 +496,15 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     if(ball.z<=0){ball.z=0;ball.vz=Math.abs(ball.vz)>42?-ball.vz*.28:0;}
     const speed=Math.hypot(ball.vx,ball.vy);
     const drag=Math.max(0,1-(ball.z>.5?.14:1.04)*dt);
-    ball.vx*=drag;ball.vy*=drag;ball.spin+=speed*dt*.065;
+    ball.vx*=drag;ball.vy*=drag;
+    // v6: roll rate eases toward the current speed so the rock's surface spin never snaps on bounces/passes.
+    const spinGoal=speed*.065;
+    ball.spinV=(ball.spinV||0)+(spinGoal-(ball.spinV||0))*(1-Math.exp(-dt*10));
+    ball.spin+=ball.spinV*dt;
   }
   function dribble(p,dt){
     const speed=Math.hypot(p.vx,p.vy);
-    const pace=speed/traits[p.id][0];
+    const pace=clamp(p.paceS||speed/traits[p.id][0],0,1);
     const {stride,hop,gallop}=gait(p.id,pace);
     const radius=traits[p.id][5]*.51;
     const dx=Math.cos(p.angle),dy=Math.sin(p.angle);
@@ -475,10 +515,11 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     const foot=footCycle(p.id,p.phase,pace,!hop,false);
     if(receive||speed<9){
       const reach=radius*.88;
-      const settle=receive?.42:.19;
+      // v6: frame-rate independent exponential follow (same feel as .42/.19 per 60Hz tick), rock stays on the grass while carried.
+      const settle=1-Math.exp(-dt*(receive?33:13));
       ball.x+=(p.x+dx*reach-ball.x)*settle;
       ball.y+=(p.y+dy*reach-ball.y)*settle;
-      ball.vx=ball.vy=0;
+      ball.z=0;ball.vx=ball.vy=0;ball.spinV=speed*.02;
       p.nextTouch=p.phase;
       return;
     }
@@ -504,12 +545,11 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     if(w>.25)keeperDir={x:stick.x/w,y:stick.y/w};
     const [speed,accel,turn]=traits[p.id];
     const want=Math.atan2(keeperDir.y,keeperDir.x);
-    const delta=Math.atan2(Math.sin(want-p.angle),Math.cos(want-p.angle));
-    p.angle+=clamp(delta,-turn*1.9*dt,turn*1.9*dt);
-    // Step back toward the goal line but never let the rock roll out of play.
+    turnToward(p,want,turn*1.9,turn*8,dt);
+    // Step back toward the goal line but never let the rock roll out of play (v6: eased exponential return).
     const safe=Math.max(p.x,left+58);
-    p.x+=(safe-p.x)*Math.min(1,dt*6);
-    p.vx=p.vy=0;
+    p.x+=(safe-p.x)*(1-Math.exp(-dt*6));
+    p.vx=p.vy=0;p.intS=0;p.paceS=0;
     p.contact=Math.max(0,(p.contact||0)-dt);
     p.phase+=dt*(2+w*13);
     const q=keeperTarget();
@@ -524,7 +564,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     else sc=players.filter(p=>p.team===team&&p.slot!==0).sort((a,b)=>dist(a,ball)-dist(b,ball))[0]||players[team*6+3];
     goalShow={phase:'celebrate',t:0,hold:2.55,ready:.85,team,slot:sc.slot,id:sc.id,refill:0};
     aim=null; charge=-1; headBuf=0; passLock=0; manualHold=0; lastHeader=null; headHint=false;
-    players.forEach(p=>{p.vx=0;p.vy=0;p.cheer=0;p.jumpZ=0;p.cheerPace=0;});
+    players.forEach(p=>{p.vx=0;p.vy=0;p.cheer=0;p.jumpZ=0;p.cheerPace=0;p.angVel=0;p.intS=0;p.paceS=0;});
     confettiRain(team,80);
     message('⚽ '+names[sc.id]+' ゴール！　'+scores[0]+' – '+scores[1],goalShow.hold+1.1);
     hud(true);
@@ -547,10 +587,12 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       }
       if(gs.t>gs.hold*0.48 && !gs.refill){ gs.refill=1; confettiRain(gs.team,46); }
       if(gs.t>=gs.hold){
+        // v6: after the 2.55s celebration the teams line up and play WAITS for the user's キックオフ tap (no automatic restart).
         reset(1-gs.team,"キックオフ");
         stoppage=0;
-        gs.phase='ready'; gs.t=0;
         players.forEach(p=>{p.cheer=0;p.cheerPace=0;p.jumpZ=0;});
+        if(notice==="キックオフ")notice="";
+        goalShow=null; waiting=true; snapPrev(); hud(true);
       }
       return;
     }
@@ -611,8 +653,21 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     ctx.restore();
   }
+  function idleTick(dt){
+    // v6: while waiting for キックオフ the clock stays frozen; the aligned players simply breathe on their spots.
+    for(const p of players){
+      p.breath+=dt;
+      p.contact=Math.max(0,(p.contact||0)-dt);
+      if(p.headAnim) p.headAnim=Math.max(0,p.headAnim-dt);
+      p.intS=(p.intS||0)*Math.max(0,1-dt*10);
+      p.angVel=(p.angVel||0)*Math.max(0,1-dt*10);
+      p.paceS=(p.paceS||0)*Math.max(0,1-dt*10);
+    }
+  }
   function tick(dt){
+    snapPrev();
     stepSparks(dt);
+    if(waiting){idleTick(dt);return;}
     if(goalShow){tickGoal(dt);return;}
     if(stoppage>0){stoppage-=dt;return;}
     elapsed+=dt;remaining=Math.max(0,180-elapsed);
@@ -623,8 +678,9 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     const press=[null,null];
     if(!keeperShield)for(let team=0;team<2;team++){
       if(possession?.team===team) continue;
-      const candidates=players.filter(p=>p.team===team && p.slot!==0 && (team!==0 || p.slot!==active));
-      candidates.sort((a,b)=>dist(a,ball)-dist(b,ball));press[team]=candidates[0];
+      let best=null,bd=1e18;
+      for(let i=0;i<players.length;i++){const p=players[i]; if(p.team!==team||p.slot===0||(team===0&&p.slot===active))continue; const d=dist(p,ball); if(d<bd){bd=d;best=p;}}
+      press[team]=best;
     }
     for(const p of players){
       p.cool=Math.max(0,p.cool-dt);p.decision-=dt;
@@ -635,12 +691,24 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       else if(p.team===0 && p.slot===active && p.slot!==0) moveToward(p,stick.x,stick.y,Math.hypot(stick.x,stick.y),dt);
       else cpu(p,press[p.team],dt);
     }
+    // v6: gait blend target (smoothed pace) + idle-breath clock for every player, every step.
+    for(let i=0;i<players.length;i++){
+      const p=players[i], sp=traits[p.id][0];
+      const target=Math.min(1,Math.hypot(p.vx,p.vy)/sp);
+      p.paceS=(p.paceS||0)+(target-(p.paceS||0))*(1-Math.exp(-dt*(target>p.paceS?16:9)));
+      p.breath+=dt;
+    }
     for(let i=0;i<players.length;i++) for(let j=i+1;j<players.length;j++){
       const a=players[i],b=players[j],dx=b.x-a.x,dy=b.y-a.y;
       const gap=Math.hypot(dx,dy)||.01,space=(traits[a.id][5]+traits[b.id][5])*.19;
-      if(gap<space){const scale=(space-gap)*.45/gap;
+      if(gap<space){
+        // v6: softer positional separation + normal-velocity damping so crowded players settle instead of vibrating.
+        const nx=dx/gap,ny=dy/gap,scale=(space-gap)*.42/gap;
         a.x=clamp(a.x-dx*scale,left+5,right-5);b.x=clamp(b.x+dx*scale,left+5,right-5);
-        a.y=clamp(a.y-dy*scale,top+4,bottom-4);b.y=clamp(b.y+dy*scale,top+4,bottom-4);}
+        a.y=clamp(a.y-dy*scale,top+4,bottom-4);b.y=clamp(b.y+dy*scale,top+4,bottom-4);
+        const rv=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
+        if(rv<0){const imp=rv*.5;a.vx+=nx*imp;a.vy+=ny*imp;b.vx-=nx*imp;b.vy-=ny*imp;}
+      }
     }
     if(possession)dribble(possession,dt);
     else freeRock(dt);
@@ -661,11 +729,17 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     if(ball.y<top || ball.y>bottom){restartOut(0,false);return;}
     // v5: aerial control window derives from the species' measured head height (キリン 112px, シカ 79 … カメ 19).
-    const candidates=players.filter(p=>p!==possession && p.cool<=0 && !keeperShield &&
-      (exclusive<=0 || claimTeam===p.team) && (!possession || (p.team!==possession.team && possession.hold>.42)) &&
-      ball.z<Math.max((p.id===10||p.id===16)?42:(p.slot===0?38:18),HEIGHTS[p.id]*0.45));
-    candidates.sort((a,b)=>dist(a,ball)-dist(b,ball));
-    for(const p of candidates){
+    candBuf.length=0;
+    for(let i=0;i<players.length;i++){
+      const p=players[i];
+      if(p===possession || p.cool>0 || keeperShield) continue;
+      if(!(exclusive<=0 || claimTeam===p.team)) continue;
+      if(possession && !(p.team!==possession.team && possession.hold>.42)) continue;
+      if(!(ball.z<Math.max((p.id===10||p.id===16)?42:(p.slot===0?38:18),HEIGHTS[p.id]*0.45))) continue;
+      candBuf.push(p);
+    }
+    candBuf.sort((a,b)=>dist(a,ball)-dist(b,ball));
+    for(const p of candBuf){
       const reach=traits[p.id][3]*(possession ? .67 : .86)+(p.slot===0?12:0);
       if(dist(p,ball)<reach){
         if(possession)possession.cool=.5;
@@ -701,15 +775,15 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     if(headNow!==headHint){headHint=headNow;hud(true);}
     hud();
   }
-  function rock(){
-    if(!possession && Math.hypot(ball.vx,ball.vy)>190 && trail.length){
+  function rock(b=ball){
+    if(!possession && Math.hypot(b.vx,b.vy)>190 && trail.length){
       ctx.save();ctx.strokeStyle="rgba(255,242,170,.5)";ctx.lineWidth=3.4;ctx.lineCap="round";ctx.lineJoin="round";
       ctx.beginPath();trail.forEach((p,i)=>i?ctx.lineTo(p.x,p.y-p.z*.57):ctx.moveTo(p.x,p.y-p.z*.57));
-      ctx.lineTo(ball.x,ball.y-ball.z*.57);ctx.stroke();ctx.restore();
+      ctx.lineTo(b.x,b.y-b.z*.57);ctx.stroke();ctx.restore();
     }
-    ctx.fillStyle="rgba(15,64,35,.32)";ctx.beginPath();ctx.ellipse(ball.x+2,ball.y+3,7,3.2,0,0,Math.PI*2);ctx.fill();
-    const y=ball.y-ball.z*.57;
-    ctx.save();ctx.translate(ball.x,y);ctx.scale(1.18,1.18);ctx.strokeStyle="#fffce0";ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(0,0,6.8,0,Math.PI*2);ctx.stroke();ctx.rotate(ball.spin);
+    ctx.fillStyle="rgba(15,64,35,.32)";ctx.beginPath();ctx.ellipse(b.x+2,b.y+3,7,3.2,0,0,Math.PI*2);ctx.fill();
+    const y=b.y-b.z*.57;
+    ctx.save();ctx.translate(b.x,y);ctx.scale(1.18,1.18);ctx.strokeStyle="#fffce0";ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(0,0,6.8,0,Math.PI*2);ctx.stroke();ctx.rotate(b.spin);
     const grd=ctx.createRadialGradient(-2,-3,.2,0,0,7);
     grd.addColorStop(0,"#ffffff");grd.addColorStop(.45,"#e8e6d8");grd.addColorStop(.8,"#c7c9bf");grd.addColorStop(1,"#8f958f");
     ctx.fillStyle=grd;ctx.beginPath();ctx.ellipse(0,0,6.3,6,-.13,0,Math.PI*2);ctx.fill();
@@ -726,25 +800,47 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     ctx.strokeStyle='#ffffff';ctx.lineWidth=Math.max(1.2,s*.22);ctx.stroke();
   }
   const camera={x:600,y:center,mode:0};
+  // v6: camera smoothing state (look-at target spring stage, eased base scale, eased celebration zoom) + cached DOM/layout handles.
+  const camSmooth={x:600,y:center}; let camReady=false, scaleNow=0, zoomNow=1;
+  const keeperNode=document.getElementById("keeper");
+  let cssW=0, cssH=0;
   const modes=['標準','近距離','全体'];
-  function render(delta=.016){
+  function render(delta=.016, alpha=1){
     // v4: if the WebGL context was lost or the GL state went bad, keep the match running on the 2D fallback renderer.
     if(scene){ if(scene.lost() || (renderCount%30===29 && !scene.healthy())) scene=null; }
     renderCount++;
-    const [w,h]=measure();
+    const [w,h]=cssW&&cssH?[cssW,cssH]:measure();
     const ratio=Math.min(2,window.devicePixelRatio||1);
     const width=Math.round(w*ratio),height=Math.round(h*ratio);
     if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
     if(layer.width!==width||layer.height!==height){layer.width=width;layer.height=height;}
+    // v6: interpolate every moving pose between the previous and the current fixed simulation step (alpha = debt/STEP).
+    const a01=alpha<0?0:alpha>1?1:alpha;
+    lastAlpha=a01;
+    for(let i=0;i<players.length;i++){
+      const s=players[i], d=viewP[i];
+      d.team=s.team; d.slot=s.slot; d.id=s.id;
+      d.x=s.px+(s.x-s.px)*a01; d.y=s.py+(s.y-s.py)*a01;
+      const da=Math.atan2(Math.sin(s.angle-s.pa),Math.cos(s.angle-s.pa));
+      d.angle=s.pa+da*a01;
+      d.phase=s.pph+(s.phase-s.pph)*a01;
+      d.vx=s.vx; d.vy=s.vy; d.contact=s.contact; d.cheer=s.cheer||0; d.breath=s.breath||0;
+      d.paceS=s.paceS||0; d.headAnim=s.headAnim||0;
+    }
+    viewBall.x=ball.px+(ball.x-ball.px)*a01; viewBall.y=ball.py+(ball.y-ball.py)*a01; viewBall.z=ball.pz+(ball.z-ball.pz)*a01;
+    viewBall.vx=ball.vx; viewBall.vy=ball.vy; viewBall.vz=ball.vz;
+    viewBall.spin=ball.pspin+(ball.spin-ball.pspin)*a01;
+    const rp=viewP, rb=viewBall;
     const keeper=keeperHasRock();
     // v5: the DOM GK banner sits above the canvas — remember its box so target pills never hide behind it (iPhone landscape).
-    const keeperEl=document.getElementById("keeper");
+    const keeperEl=keeperNode;
     let kb=null;
     if(keeper&&keeperEl&&!keeperEl.hidden){const r=keeperEl.getBoundingClientRect(); if(r.width>0&&r.height>0) kb={l:r.left*ratio,t:r.top*ratio,r:r.right*ratio,b:r.bottom*ratio};}
-    const arrow=keeper?targeted(players[0],players[keeperChoice],keeperHigh):aim;
+    const arrow=keeper?targeted(rp[0],rp[keeperChoice],keeperHigh):aim;
     // v5: cheering jump/spin during the goal celebration, and the little leap of a header.
     const cheerNow=!!(goalShow&&goalShow.phase==='celebrate');
-    for(const p of players){
+    for(let i=0;i<rp.length;i++){
+      const p=rp[i];
       if(cheerNow&&p.team===goalShow.team){
         const hero=p.slot===goalShow.slot, w=p.cheer||0;
         p.jumpZ=hero?Math.abs(Math.sin(w*7.6))*Math.max(0,27-w*4.2):Math.abs(Math.sin(w*6.4+p.slot*1.25))*11;
@@ -753,43 +849,58 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
         p.jumpZ=p.headAnim>0?Math.sin((1-p.headAnim/.5)*Math.PI)*20:0;
         p.cheerPace=0;
       }
+      // keep the drawn jump/cheer values readable from state() (visual-only fields, never used by the simulation)
+      players[i].jumpZ=p.jumpZ; players[i].cheerPace=p.cheerPace;
     }
     // v4: catching the rock with the keeper no longer forces the full-pitch overview — the current camera mode/zoom stays put.
     const overview=camera.mode===2;
-    let scale=overview?Math.min(width/(width<height?1120:1340),height/650):Math.min(height/(camera.mode===1?276:365),width/410);
-    const focus=players[active];
-    let tx=ball.x+clamp((focus.x-ball.x)*.2,-60,60)+clamp(ball.vx*.1,-42,42);
-    let ty=ball.y+clamp((focus.y-ball.y)*.18,-40,40)+clamp(ball.vy*.08,-35,35);
+    let scaleT=overview?Math.min(width/(width<height?1120:1340),height/650):Math.min(height/(camera.mode===1?276:365),width/410);
+    const focus=rp[active];
+    let tx=rb.x+clamp((focus.x-rb.x)*.2,-60,60)+clamp(rb.vx*.1,-42,42);
+    let ty=rb.y+clamp((focus.y-rb.y)*.18,-40,40)+clamp(rb.vy*.08,-35,35);
     if(arrow&&!overview&&!keeper){
-      scale=Math.min(scale,width/(Math.abs(arrow.x-ball.x)+220),height/(Math.abs(arrow.y-ball.y)*.8+230));
-      tx=(arrow.x+ball.x)/2;ty=(arrow.y+ball.y)/2;
+      scaleT=Math.min(scaleT,width/(Math.abs(arrow.x-rb.x)+220),height/(Math.abs(arrow.y-rb.y)*.8+230));
+      tx=(arrow.x+rb.x)/2;ty=(arrow.y+rb.y)/2;
     }
+    const zoomT=cheerNow&&!overview?1.13:1;
     if(cheerNow){
-      const hero=players[goalShow.team*6+goalShow.slot]||focus;
-      tx=hero.x+clamp((ball.x-hero.x)*.3,-60,60); ty=hero.y*.55+ball.y*.45;
-      if(!overview) scale*=1+0.13*(1-Math.pow(1-clamp(goalShow.t/.55,0,1),3));
+      const hero=rp[goalShow.team*6+goalShow.slot]||focus;
+      tx=hero.x+clamp((rb.x-hero.x)*.3,-60,60); ty=hero.y*.55+rb.y*.45;
     }
-    const follow=1-Math.exp(-delta*(arrow?18:8));
-    camera.x+=(tx-camera.x)*follow;camera.y+=(ty-camera.y)*follow;
+    // v6 camera: two-stage exponential damping on the look-at point (smooth start & stop — no snap or jerk on goal zoom,
+    // celebration release, GK hold or kickoff re-alignment), plus eased base scale and eased celebration zoom.
+    if(!camReady){camSmooth.x=tx;camSmooth.y=ty;camera.x=tx;camera.y=ty;camReady=true;}
+    const kT=arrow?30:16, kC=arrow?22:12;
+    const fT=1-Math.exp(-delta*kT), fC=1-Math.exp(-delta*kC);
+    camSmooth.x+=(tx-camSmooth.x)*fT; camSmooth.y+=(ty-camSmooth.y)*fT;
+    if(Math.abs(tx-camSmooth.x)<.03)camSmooth.x=tx; if(Math.abs(ty-camSmooth.y)<.03)camSmooth.y=ty;
+    camera.x+=(camSmooth.x-camera.x)*fC; camera.y+=(camSmooth.y-camera.y)*fC;
+    if(Math.abs(camSmooth.x-camera.x)<.03)camera.x=camSmooth.x; if(Math.abs(camSmooth.y-camera.y)<.03)camera.y=camSmooth.y;
+    // base framing (camera mode / aim-fit) applies immediately like v5; the celebration zoom is the eased part (zoomNow),
+    // so goal zoom-in and its release both ease smoothly while mode switching stays instant.
+    scaleNow=scaleT;
+    zoomNow+=(zoomT-zoomNow)*(1-Math.exp(-delta*6.5));
+    if(Math.abs(zoomT-zoomNow)<.001)zoomNow=zoomT;
+    const scale=scaleT*zoomNow;
     const halfW=width/scale/2,halfH=height/scale/1.32;
     const cx=overview||halfW>=600?600:clamp(camera.x,halfW,1200-halfW);
     const cy=overview?center+(keeper?52:25):halfH>=390?390:clamp(camera.y,halfH*.73,775-halfH*.79);
     const distance=scene?Math.max(1550,width/scale*1.55):Infinity;
-    viewNow={cx,cy,scale,distance,width,height,ratio};
+    viewNow={cx,cy,scale,distance,width,height,ratio,baseScale:scaleNow,zoom:zoomNow,alpha:a01};
     const squash=scene?.66144:1;
     function project(x,y,z=0){
       const k=scale/(1-(.75*(y-cy)+.66144*z)/distance);
       return [width/2+(x-cx)*k,height/2+(squash*(y-cy)-z*(scene?.75:.57))*k];
     }
     ctx.clearRect(0,0,width,height);
-    if(scene)scene.draw({x:cx,y:cy,scale,distance},players,ball,traits);
+    if(scene)scene.draw({x:cx,y:cy,scale,distance},rp,rb,traits);
     else{
       ctx.save();ctx.setTransform(scale,0,0,scale,width/2-cx*scale,height/2-cy*scale);
       ctx.drawImage(backdrop,0,0);
-      for(const p of players){
-        drawAnimal(ctx,p.id,p.x,p.y-6-(p.jumpZ||0)*0.75,traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE,p.angle,p.phase,p.cheerPace||Math.hypot(p.vx,p.vy)/traits[p.id][0]);
+      for(const p of rp){
+        drawAnimal(ctx,p.id,p.x,p.y-6-(p.jumpZ||0)*0.75,traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE,p.angle,p.phase,p.cheerPace||p.paceS||Math.hypot(p.vx,p.vy)/traits[p.id][0]);
       }
-      rock();ctx.restore();
+      rock(rb);ctx.restore();
       ctx.setTransform(1,0,0,1,0,0);
     }
     const now=performance.now();
@@ -811,7 +922,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       ctx.fillStyle=color;ctx.fillText(text,x,y+0.5*ratio);
     }
     // ---- Ball trail (3D) ----
-    if(scene && !possession && Math.hypot(ball.vx,ball.vy)>160 && trail.length){
+    if(scene && !possession && Math.hypot(rb.vx,rb.vy)>160 && trail.length){
       ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
       let prev=null;
       for(let i=0;i<trail.length;i++){
@@ -822,13 +933,13 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
         }
         prev=pt;
       }
-      const end=project(ball.x,ball.y,ball.z+6);
+      const end=project(rb.x,rb.y,rb.z+6);
       ctx.strokeStyle='rgba(255,246,190,.7)';ctx.lineWidth=(trail.length+2)*ratio;
       ctx.beginPath();ctx.moveTo(prev[0],prev[1]);ctx.lineTo(end[0],end[1]);ctx.stroke();
       ctx.restore();
     }
     // ---- Team-colored cursors: ring on the grass + overhead team glyph for every player ----
-    for(const p of players){
+    for(const p of rp){
       const chosen=!keeper && p.team===0 && p.slot===active;
       const isKeeper=p.slot===0;
       const team=p.team, col=colors[team];
@@ -903,7 +1014,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
         label(x,lblAbove<66*ratio?y+32*ratio:lblAbove,text,'#fff7b8',kb);
       }else{
         // v4: target is off-screen (e.g. GK aiming in 標準 view) — an unmistakable edge pointer still aims at the teammate, label inside the viewport.
-        const [ox,oy]=project(ball.x,ball.y,8);
+        const [ox,oy]=project(rb.x,rb.y,8);
         let dirx=x-ox,diry=y-oy;
         if(Math.hypot(dirx,diry)<1){dirx=arrow.x-arrow.p.x||1;diry=arrow.y-arrow.p.y||0;}
         const dl=Math.hypot(dirx,diry)||1;dirx/=dl;diry/=dl;
@@ -927,7 +1038,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     // ---- Charge gauge for shots ----
     if(charge>=0&&!keeper){
-      const fp=players[active];
+      const fp=rp[active];
       const [fx,fy]=project(fp.x,fp.y,animalInfo(fp.id,traits[fp.id][5]*GALOPEBBLE_ANIMAL_SCALE).top+10);
       const cw=52*ratio,ch=8*ratio,bx=fx-cw/2,by=fy-8*ratio;
       ctx.fillStyle='rgba(10,45,35,.85)';ctx.beginPath();ctx.roundRect(bx-2*ratio,by-2*ratio,cw+4*ratio,ch+4*ratio,(ch+4*ratio)/2);ctx.fill();
@@ -935,7 +1046,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       ctx.strokeStyle='#ffffff';ctx.lineWidth=1.6*ratio;ctx.beginPath();ctx.roundRect(bx-2*ratio,by-2*ratio,cw+4*ratio,ch+4*ratio,(ch+4*ratio)/2);ctx.stroke();
     }
     // ---- Rock ring: team tint for the holder ----
-    const [bx,by]=project(ball.x,ball.y,ball.z+8);
+    const [bx,by]=project(rb.x,rb.y,rb.z+8);
     const br=Math.max(6*ratio,scale*9.6)+(possession?Math.sin(now*.012)*1.1*ratio:0);
     ctx.strokeStyle='rgba(8,45,32,.55)';ctx.lineWidth=4.2*ratio;ctx.beginPath();ctx.arc(bx,by,br,0,Math.PI*2);ctx.stroke();
     ctx.strokeStyle=possession?colors[possession.team]:'#fffbe0';ctx.lineWidth=2.2*ratio;ctx.beginPath();ctx.arc(bx,by,br,0,Math.PI*2);ctx.stroke();
@@ -958,11 +1069,11 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       ctx.strokeStyle='#ffffff';ctx.lineWidth=1;ctx.beginPath();ctx.roundRect(1.5,1.5,mapW-3,mapH-3,7.5);ctx.stroke();
       ctx.strokeStyle='#14324a44';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(mapW/2,3);ctx.lineTo(mapW/2,mapH-3);ctx.stroke();
       ctx.beginPath();ctx.arc(mapW/2,mapH/2,mapH*.16,0,Math.PI*2);ctx.stroke();
-      for(const p of players){
+      for(const p of rp){
         ctx.fillStyle=colors[p.team];ctx.strokeStyle='#14324a';ctx.lineWidth=1;
-        ctx.beginPath();ctx.arc((p.x-left)*mapW/1000,(p.y-top)*mapH/565,p===players[active]&&p.team===0?3.8:2.3,0,Math.PI*2);ctx.fill();ctx.stroke();
+        ctx.beginPath();ctx.arc((p.x-left)*mapW/1000,(p.y-top)*mapH/565,p===rp[active]&&p.team===0?3.8:2.3,0,Math.PI*2);ctx.fill();ctx.stroke();
       }
-      ctx.fillStyle='#14324a';ctx.beginPath();ctx.arc((ball.x-left)*mapW/1000,(ball.y-top)*mapH/565,2.6,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#14324a';ctx.beginPath();ctx.arc((rb.x-left)*mapW/1000,(rb.y-top)*mapH/565,2.6,0,Math.PI*2);ctx.fill();
       ctx.strokeStyle='#ffffff';ctx.lineWidth=1.4;ctx.stroke();
       ctx.restore();
     }
@@ -973,9 +1084,13 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     if(disposed||finished)return;
     const delta=prev?Math.min(.12,(stamp-prev)/1000):0;prev=stamp;
     if(!paused && !document.hidden){
+      // v6: fixed 60Hz simulation decoupled from the display refresh; render interpolates between the last two steps (alpha),
+      // so 60Hz, 120Hz ProMotion and uneven frame pacing all move smoothly with no duplicated frames or jitter.
       debt+=delta*(aim?.16:1);
-      while(debt>=1/60 && !finished){tick(1/60);debt-=1/60;}
-      render(delta);
+      let steps=0;
+      while(debt>=STEP && !finished && steps<8){tick(STEP);debt-=STEP;steps++;}
+      if(debt>STEP) debt=STEP;  // after a long stall (tab switch / GC pause) drop the backlog instead of fast-forwarding
+      render(delta,clamp(debt/STEP,0,1));
     }
     if(!finished&&!disposed)frame=requestAnimationFrame(run);
   }
@@ -990,11 +1105,18 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     if(!w||!h){const par=canvas.parentElement; w=w||par?.clientWidth||window.innerWidth||1200; h=h||par?.clientHeight||window.innerHeight||780;}
     return [w,h];
   }
+  // v6: cache the CSS size and refresh it only on resize/rotation (reading clientWidth every frame forced a layout flush on mobile Safari).
+  function refreshSize(){
+    if(disposed)return;
+    const m=measure();
+    if(m[0]>0&&m[1]>0){cssW=m[0];cssH=m[1];}
+  }
   function onViewportChange(){
     if(disposed)return;
+    refreshSize();
     render(0);
-    if(!resizeQueued){resizeQueued=true;requestAnimationFrame(()=>{resizeQueued=false;if(!disposed)render(0);});}
-    for(const d of [80,220,480,900]) resizeTimers.push(setTimeout(()=>{if(!disposed)render(0);},d));
+    if(!resizeQueued){resizeQueued=true;requestAnimationFrame(()=>{if(disposed)return;resizeQueued=false;refreshSize();render(0);});}
+    for(const d of [80,220,480,900]) resizeTimers.push(setTimeout(()=>{if(disposed)return;refreshSize();render(0);},d));
     hud(true);
     if(!finished){cancelAnimationFrame(frame);prev=0;frame=requestAnimationFrame(run);}
   }
@@ -1002,13 +1124,21 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   window.addEventListener("orientationchange",onViewportChange);
   if(window.visualViewport) window.visualViewport.addEventListener("resize",onViewportChange);
   if(window.screen&&window.screen.orientation&&window.screen.orientation.addEventListener) window.screen.orientation.addEventListener("change",onViewportChange);
-  reset(0,"キックオフ");render();frame=requestAnimationFrame(run);
+  // v6: manual kickoff — the first match also starts in the waiting state (clock frozen, players aligned, キックオフ button shown).
+  reset(0,"キックオフ"); if(notice==="キックオフ")notice=""; waiting=true; stoppage=0; snapPrev(); refreshSize(); render(); hud(true); frame=requestAnimationFrame(run);
+  function manualKickoff(){
+    if(disposed||finished||paused||goalShow||!waiting)return false;
+    waiting=false; stoppage=0; snapPrev(); hud(true);
+    return true;
+  }
   return {
     camera(){camera.mode=(camera.mode+1)%3;render();return modes[camera.mode]},
+    kickoff:manualKickoff,
+    isWaiting(){return waiting;},
     move(x,y){stick={x:clamp(x||0,-1,1),y:clamp(y||0,-1,1)};},
     direct,
     release(){
-      if(paused||finished||disposed||goalShow)return;
+      if(paused||finished||disposed||goalShow||waiting)return;
       if(keeperHasRock()){launchKeeper();return;}
       if(aim)launch(aim);
     },
@@ -1020,7 +1150,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       if(confirm){stoppage=0;launchKeeper();}else hud(true);
     },
     action(name){
-      if(paused||finished||disposed||stoppage>0||goalShow)return;
+      if(paused||finished||disposed||stoppage>0||goalShow||waiting)return;
       if(keeperHasRock()){
         if(name==='pass'){keeperHigh=false;launchKeeper();}
         else if(name==='cross'){keeperHigh=true;launchKeeper();}
@@ -1068,22 +1198,30 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       state(){
         return {elapsed,remaining,possession:possession?players.indexOf(possession):-1,keeper:keeperHasRock(),keeperDir:{...keeperDir},
           keeperHigh,keeperChoice,aim:aim?{x:aim.x,y:aim.y,high:aim.high,receiver:aim.receiver?aim.receiver.slot:null,duration:+aim.duration.toFixed(2)}:null,
-          active,scores:scores.slice(),finished,paused,autoSwitches,manualSwitches,switchCooldown,manualHold,passLock,cameraMode:camera.mode,charge,switchLog:switchLog.slice(-12),
+          active,scores:scores.slice(),finished,paused,waiting,waitingForKickoff:waiting,autoSwitches,manualSwitches,switchCooldown,manualHold,passLock,cameraMode:camera.mode,charge,switchLog:switchLog.slice(-12),
           goal:goalShow?{phase:goalShow.phase,t:+goalShow.t.toFixed(2),hold:goalShow.hold,ready:goalShow.ready,team:goalShow.team,slot:goalShow.slot,id:goalShow.id}:null,
           headBuf:+headBuf.toFixed(2),heading:headHint||headBuf>0,lastHeader:lastHeader?{...lastHeader}:null,heights:HEIGHTS.map(v=>+v.toFixed(1)),
-          players:players.map(p=>({team:p.team,slot:p.slot,id:p.id,x:p.x,y:p.y,vx:p.vx,vy:p.vy,cool:p.cool,cheer:p.cheer||0,jumpZ:p.jumpZ||0})),
-          ball:{x:ball.x,y:ball.y,z:ball.z,vx:ball.vx,vy:ball.vy,vz:ball.vz}};
+          zoom:+zoomNow.toFixed(4),scaleNow:+scaleNow.toFixed(4),
+          players:players.map(p=>({team:p.team,slot:p.slot,id:p.id,x:p.x,y:p.y,vx:p.vx,vy:p.vy,angle:+p.angle.toFixed(4),angVel:+p.angVel.toFixed(3),intS:+p.intS.toFixed(3),paceS:+p.paceS.toFixed(3),breath:+p.breath.toFixed(2),cool:p.cool,cheer:p.cheer||0,jumpZ:p.jumpZ||0})),
+          ball:{x:ball.x,y:ball.y,z:ball.z,vx:ball.vx,vy:ball.vy,vz:ball.vz,spin:+ball.spin.toFixed(3),spinV:+ball.spinV.toFixed(3)}};
       },
       view(){return {...viewNow};},
+      // v6: what the renderer actually drew on the last frame (interpolated pose between the last two 60Hz steps) vs the raw simulation pose.
+      renderPose(){return {alpha:+lastAlpha.toFixed(4),debt:+debt.toFixed(4),players:viewP.map((p,i)=>({x:+p.x.toFixed(2),y:+p.y.toFixed(2),angle:+p.angle.toFixed(3),phase:+p.phase.toFixed(3),simX:+players[i].x.toFixed(2),simY:+players[i].y.toFixed(2),prevX:+players[i].px.toFixed(2),prevY:+players[i].py.toFixed(2)})),ball:{x:+viewBall.x.toFixed(2),y:+viewBall.y.toFixed(2),z:+viewBall.z.toFixed(2),simX:+ball.x.toFixed(2),simY:+ball.y.toFixed(2),prevX:+ball.px.toFixed(2),prevY:+ball.py.toFixed(2)}};},
+      // v6 test hook: draw once with an explicit interpolation factor (0=previous step, 1=current step) and report the drawn pose of slot 3.
+      renderAt(a){render(0,clamp(a,0,1));return {alpha:lastAlpha,p3:{x:+viewP[3].x.toFixed(3),y:+viewP[3].y.toFixed(3)},prevX:+players[3].px.toFixed(3),prevY:+players[3].py.toFixed(3),simX:+players[3].x.toFixed(3),simY:+players[3].y.toFixed(3)};},
       label(){return lastLabel?{...lastLabel}:null;},
       project(x,y,z=0){
         const {cx,cy,scale,distance,width,height}=viewNow;
         const k=scale/(1-(.75*(y-cy)+.66144*z)/distance);
         return [width/2+(x-cx)*k,height/2+((scene?.66144:1)*(y-cy)-z*(scene?.75:.57))*k];
       },
-      placeBall(x,y,z=0){if(possession)possession=null;ball.x=x;ball.y=y;ball.z=z;ball.vx=ball.vy=ball.vz=0;trail.length=0;},
-      placePlayer(slot,x,y){const p=players[slot];if(!p)return;p.x=x;p.y=y;p.vx=p.vy=0;},
-      setBall(x,y,z,vx,vy,vz){if(possession)possession=null;ball.x=x;ball.y=y;ball.z=z;ball.vx=vx;ball.vy=vy;ball.vz=vz;trail.length=0;},
+      kickoff(){return manualKickoff();},
+      // v6 test hook: advance the fixed 60Hz simulation deterministically (used with pause(true) to trace per-tick motion profiles).
+      step(n=1){if(disposed||finished)return 0;for(let i=0;i<n;i++)tick(STEP);return +elapsed.toFixed(4);},
+      placeBall(x,y,z=0){if(possession)possession=null;ball.x=x;ball.y=y;ball.z=z;ball.vx=ball.vy=ball.vz=0;trail.length=0;snapPrev();},
+      placePlayer(slot,x,y){const p=players[slot];if(!p)return;p.x=x;p.y=y;p.vx=p.vy=0;p.px=x;p.py=y;},
+      setBall(x,y,z,vx,vy,vz){if(possession)possession=null;ball.x=x;ball.y=y;ball.z=z;ball.vx=vx;ball.vy=vy;ball.vz=vz;trail.length=0;snapPrev();},
       giveKeeper(){give(players[0]);}
     }
   };

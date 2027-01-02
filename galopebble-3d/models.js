@@ -106,6 +106,10 @@ globalThis.animalModel = (() => {
     const sp = S[id];
     if (!sp) return;
     const pace = Math.min(1, Math.max(0, p.pace || 0));
+    // v6: gentle idle breathing (and a soft tail/head sway) while an animal stands still — e.g. waiting for the kickoff tap.
+    const idle = 1 - pace;
+    const breath = (p.breath || 0) * 2.1 + (p.slot || 0) * .9;
+    const breathe = Math.sin(breath) * .85 * idle;
     const { coat, dark, light } = sp;
     const unit = size * .01;
     const oval = (x, y, z, a, b, c, color) => paint.ball(x * unit, y * unit, z * unit, a * unit, b * unit, c * unit, color);
@@ -121,9 +125,9 @@ globalThis.animalModel = (() => {
     const kit = team ? '#00b8b5' : '#ff851e', piping = team ? '#073344' : '#65230f';
     const { stride, stance, gallop, hop, heavy } = gait(id, pace);
     const ape = id === 15, roo = id === 16, turtle = id === 19, hoofed = id >= 7 && id <= 10;
-    const swing = Math.sin(phase) * pace, extension = gallop * Math.cos(phase - 1.4);
+    const swing = Math.sin(phase) * pace + Math.sin(breath * .85) * .18 * idle, extension = gallop * Math.cos(phase - 1.4);
     const jump = hop ? footCycle(id, phase, pace, false, false).lift * pace * (sp.jumpH || 10) : 0;
-    const bob = Math.cos(phase * 2) * pace * (heavy ? 1.2 : 1.8) + jump;
+    const bob = Math.cos(phase * 2) * pace * (heavy ? 1.2 : 1.8) + jump + breathe;
     const touch = Math.sin(Math.PI * Math.min(1, (p.contact || 0) / .17));
     const z = sp.hip + bob;
     const len = sp.len + extension * (sp.stretch ?? 1.5);
@@ -812,9 +816,14 @@ globalThis.animalModel = (() => {
     boxCache.set(id, box);
     return box;
   }
+  const infoCache = new Map();
   function animalInfo(id, sizeWorld) {
+    // v6: cached per species+size (same values every frame) so the per-frame render loop allocates nothing.
+    const key = id * 1000 + Math.round(sizeWorld * 100) / 100;
+    let info = infoCache.get(key);
+    if (info) return info;
     const b = animalBox(id), u = sizeWorld / 100, sp = S[id];
-    return {
+    info = {
       top: b.top * u,
       ringR: sp.ring * u,
       shadowA: Math.max(-b.xmin, b.xmax) * u * .9,
@@ -823,6 +832,8 @@ globalThis.animalModel = (() => {
       xmin: b.xmin * u,
       xmax: b.xmax * u
     };
+    infoCache.set(key, info);
+    return info;
   }
   globalThis.animalInfo = animalInfo;
   globalThis.animalBox = animalBox;

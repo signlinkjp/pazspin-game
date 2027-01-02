@@ -223,7 +223,8 @@ function createPitch3D(canvas, turf) {
         ball(0,0,.04,info.shadowA,info.shadowB,.3,'#0f4023',.24);
         ball(0,0,.03,info.shadowA*.72,info.shadowB*.72,.28,'#0b331c',.18);
         // v5: cheer/header hop lifts the animal off the grass while its shadow stays put; cheerPace drives the prance.
-        p.pace=p.cheerPace||Math.min(1,Math.hypot(p.vx,p.vy)/traits[p.id][0]);
+        // v6: pace is pre-smoothed by the simulation (p.paceS) so the run cycle blends in/out instead of snapping.
+        p.pace=p.cheerPace||p.paceS||Math.min(1,Math.hypot(p.vx,p.vy)/traits[p.id][0]);
         zBase=p.jumpZ||0;
         animalModel(p,size,paint);
         zBase=0;
