@@ -128,8 +128,8 @@ function createPitch3D(canvas, turf) {
   }
   const cam=gl.getUniformLocation(program,'camera'),screen=gl.getUniformLocation(program,'viewport');
   const colors=new Map([['field',[-1,0,0,1]]]);
-  let x=0,y=0,c=1,s=0;
-  function transform(px,py,angle){x=px;y=py;c=Math.cos(angle);s=Math.sin(angle)}
+  let x=0,y=0,c=1,s=0,zBase=0;
+  function transform(px,py,angle){x=px;y=py;c=Math.cos(angle);s=Math.sin(angle);zBase=0}
   function place(index,a,b,d,u,v,w,l,m,n,px,py,pz,color,alpha=1){
     const mesh=meshes[index];
     if(!colors.has(color)){
@@ -140,7 +140,7 @@ function createPitch3D(canvas, turf) {
     row[offset]=c*a-s*b;row[offset+1]=s*a+c*b;row[offset+2]=d;
     row[offset+3]=c*u-s*v;row[offset+4]=s*u+c*v;row[offset+5]=w;
     row[offset+6]=c*l-s*m;row[offset+7]=s*l+c*m;row[offset+8]=n;
-    row[offset+9]=x+c*px-s*py;row[offset+10]=y+s*px+c*py;row[offset+11]=pz;
+    row[offset+9]=x+c*px-s*py;row[offset+10]=y+s*px+c*py;row[offset+11]=pz+zBase;
     const rgb=colors.get(color);
     row[offset+12]=rgb[0];row[offset+13]=rgb[1];row[offset+14]=rgb[2];row[offset+15]=alpha;
   }
@@ -222,8 +222,11 @@ function createPitch3D(canvas, turf) {
         const info=animalInfo(p.id,size);
         ball(0,0,.04,info.shadowA,info.shadowB,.3,'#0f4023',.24);
         ball(0,0,.03,info.shadowA*.72,info.shadowB*.72,.28,'#0b331c',.18);
-        p.pace=Math.min(1,Math.hypot(p.vx,p.vy)/traits[p.id][0]);
+        // v5: cheer/header hop lifts the animal off the grass while its shadow stays put; cheerPace drives the prance.
+        p.pace=p.cheerPace||Math.min(1,Math.hypot(p.vx,p.vy)/traits[p.id][0]);
+        zBase=p.jumpZ||0;
         animalModel(p,size,paint);
+        zBase=0;
       }
       if(!portrait){
         transform(rock.x,rock.y,rock.spin);

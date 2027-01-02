@@ -85,8 +85,8 @@ places.forEach((name,i)=>{const b=button('',()=>{venue=i;document.querySelectorA
 function mural(){const c=$('mural'),g=c.getContext('2d');const sky=g.createLinearGradient(0,0,0,420);sky.addColorStop(0,'#2fa8ff');sky.addColorStop(.52,'#8ee8ff');sky.addColorStop(1,'#fff2b0');g.fillStyle=sky;g.fillRect(0,0,1080,420);const glow=g.createRadialGradient(760,140,30,760,140,250);glow.addColorStop(0,'#fffde0');glow.addColorStop(.35,'#fff2a0cc');glow.addColorStop(1,'#fff2a000');g.fillStyle=glow;g.fillRect(480,-100,560,480);g.fillStyle='#fff36b';g.beginPath();g.arc(760,140,96,0,7);g.fill();g.fillStyle='#fffbd0';g.beginPath();g.arc(760,140,68,0,7);g.fill();for(const [x,y,s] of [[170,78,1.2],[430,54,.9],[1000,70,1.05],[640,100,.7]]){g.fillStyle='#ffffffdd';g.beginPath();g.ellipse(x,y,32*s,12*s,0,0,7);g.fill();g.beginPath();g.ellipse(x-20*s,y+5*s,20*s,9*s,0,0,7);g.fill();g.beginPath();g.ellipse(x+22*s,y+4*s,22*s,10*s,0,0,7);g.fill()}for(let layer=0;layer<4;layer++){g.fillStyle=['#ffe08a','#ffc56b','#ffab63','#ef9066'][layer];g.beginPath();g.moveTo(0,420);for(let x=0;x<=1090;x+=10){g.lineTo(x,238+layer*37+Math.sin(x*.011+layer*3)*16+Math.sin(x*.024+layer)*9)}g.lineTo(1090,420);g.fill()}for(let i=0;i<12;i++){let x=(i*273)%1060,y=262+i%4*20,w=12+(i*7)%25;g.fillStyle='#7a4a24';g.fillRect(x,y-w*.7,3,w*.8);g.beginPath();g.ellipse(x+2,y-w*.7,w,5+w*.12,-.04,0,7);g.fill();g.fillStyle='#3fae4b';g.beginPath();g.ellipse(x+2,y-w*.7-2,w*.9,5+w*.12,-.04,0,7);g.fill()}for(let i=0;i<28;i++){const x=(i*173+40)%1060,y=372+(i%5)*9;g.fillStyle=['#ffffff','#ffe15a','#ff9ec4'][i%3];for(let p=0;p<5;p++){g.beginPath();g.arc(x+Math.cos(p*1.257)*3,y+Math.sin(p*1.257)*3,2.2,0,7);g.fill()}}drawAnimal(g,8,500,322,150,-.05,.7,1);drawAnimal(g,1,745,316,232,.1,1.8,1);drawAnimal(g,0,925,372,158,3.1,2.5,1);g.fillStyle='#ffffff';g.strokeStyle='#33415c';g.lineWidth=4;g.beginPath();g.arc(886,382,15,0,7);g.fill();g.stroke();g.fillStyle='#33415c';g.beginPath();g.arc(881,378,4,0,7);g.arc(892,386,4,0,7);g.fill()}
 function guide(){modal('遊び方',s=>{['岩を相手ゴールに入れよう。アンバーは右に攻めます。','左パッドで移動。シュートは長押しで強く。守備中はボールに近い味方へ自動で切り替わります。手動で変えたいときは「切替」。','ボタンの色：オレンジ＝シュート、コーラル＝奪う、緑＝パス、水色＝浮き球、白＝切替。','パスは味方の方向へドラッグ。浮き球はドラッグの方向と長さで着地点を決め、離すと蹴ります。タップだけなら味方を自動で狙います。','GKが岩を止めてもプレーは止まりません。カメラはそのまま。スティック（またはパスボタンのドラッグ）で方向を選び、「パス」か「浮き球」で味方へ出します。','カーソルはチーム色：アンバーはオレンジの三角、ジェイドは水色のダイヤ。白いリングと二重の矢印が操作中の選手です。','「標準」をタップすると近距離、全体の順に視点が変わります。音は「音 ON」で切り替えられます。','交代は出る選手と控えを選んで予約。次のプレー停止時に交代します。','キーボードは矢印で移動、Zでパス、Vで浮き球、Xでシュート、Cで切替。横向き推奨。'].forEach(v=>s.append(node('p',v)));done(s)})}
 $('help').onclick=guide;
-function lobby(){stadium.play(false);resumeOnClose=false;if($('modal').open)$('modal').close();game?.destroy();game=null;$('match').hidden=true;$('lobby').hidden=false;render()}
-function begin(){$('view').textContent='標準';stadium.play(true);stadium.effect("whistle");if(game)game.destroy();$('lobby').hidden=true;$('match').hidden=false;lastHud={};
+function lobby(){stadium.play(false);resumeOnClose=false;if($('modal').open)$('modal').close();game?.destroy();game=null;$('match').hidden=true;$('lobby').hidden=false;document.body.classList.remove('in-match');render()}
+function begin(){$('view').textContent='標準';stadium.play(true);stadium.effect("whistle");if(game)game.destroy();$('lobby').hidden=true;$('match').hidden=false;document.body.classList.add('in-match');lastHud={};
   scoreT0=node('span','アンバー');scoreT0.className='tm t0';scoreMid=node('strong','0 – 0');scoreT1=node('span','ジェイド');scoreT1.className='tm t1';
   $('score').replaceChildren(scoreT0,scoreMid,scoreT1);
   const pitch=$('pitch');pitch.width=1200;pitch.height=780;
@@ -113,14 +113,17 @@ function updateControls(h){
   $('notice').textContent=h.notice||'';
   $('keeper').hidden=!h.keeper;
   const shoot=document.querySelector('.shoot');
-  const shooting=!!h.keeper||!!h.attack;
+  // v5: when a lob/cross is arriving in the active player's aerial zone the big button reads シュート and pulses → tap for ヘディング！
+  // During the goal celebration all action buttons rest until the next kickoff.
+  const celebrating=!!h.goal;
+  const shooting=!!h.keeper||!!h.attack||!!h.heading||celebrating;
   shoot.querySelector('.lbl').textContent=shooting?'シュート':'奪う';
   shoot.classList.toggle('tackle',!shooting);
   shoot.setAttribute('aria-label',shooting?'シュート':'奪う');
-  shoot.disabled=!!h.keeper;
-  shoot.classList.toggle('ready',!!h.attack&&!h.keeper);
-  document.querySelector('[data-act=switch]').disabled=h.attack||h.keeper;
-  for(const k of ['cross','pass']){const b=document.querySelector('[data-act='+k+']');b.disabled=!h.attack;b.classList.toggle('ready',!!h.attack);}
+  shoot.disabled=!!h.keeper||celebrating;
+  shoot.classList.toggle('ready',(!!h.attack||!!h.heading)&&!h.keeper&&!celebrating);
+  document.querySelector('[data-act=switch]').disabled=h.attack||h.keeper||celebrating;
+  for(const k of ['cross','pass']){const b=document.querySelector('[data-act='+k+']');b.disabled=!h.attack||celebrating;b.classList.toggle('ready',!!h.attack&&!celebrating);}
   if(!h.keeper)return;
   const tray=$('keeper');
   const to=coords[h.keeperChoice]+' '+names[h.roster[0][h.keeperChoice]];

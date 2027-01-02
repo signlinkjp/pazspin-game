@@ -4,7 +4,7 @@
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html{background:#7ed9ff;color:var(--navy);font:16px system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+html{height:100%;background:#7ed9ff;color:var(--navy);font:16px system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
 body{margin:0;min-height:100vh;min-height:100dvh;background:linear-gradient(180deg,#69d2ff 0%,#b7efff 26%,#fff6d6 58%,#d9f8c6 100%);overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 button{font:inherit;font-weight:800;cursor:pointer;color:var(--navy);background:var(--cream);border:2.5px solid var(--navy);border-radius:14px;padding:10px 15px;min-height:44px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;box-shadow:0 3px 0 #123a5288;transition:transform .08s ease,box-shadow .08s ease}
 button:active{transform:translateY(2px);box-shadow:0 1px 0 #123a5288}
@@ -85,8 +85,10 @@ dialog button{margin:2px}
 .active{outline:3px solid #ff8a00;outline-offset:1px;background:#fff3c9}
 
 /* ===== Match screen ===== */
-#match{position:fixed;left:0;right:0;top:0;height:100vh;height:100dvh;background:var(--sky);touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
-#pitch{display:block;width:100%;height:100%;object-fit:fill;touch-action:none}
+/* v5 landscape/rotation hardening: fill both orientations via dvh (with vh fallback), no scrollbars, and a class on <body> while a match is on. */
+#match{position:fixed;left:0;right:0;top:0;width:100%;height:100vh;height:100dvh;background:var(--sky);touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
+body.in-match{overflow:hidden;overscroll-behavior:none;touch-action:none}
+#pitch{position:absolute;left:0;top:0;display:block;width:100%;height:100%;object-fit:fill;touch-action:none}
 #overlay{position:absolute;inset:0;pointer-events:none;width:100%;height:100%}
 .hud,.acts,#pad,#notice,#utilities,#selected,#keeper{position:absolute}
 .hud{left:50%;transform:translateX(-50%);top:max(6px,env(safe-area-inset-top));display:flex;align-items:center;white-space:nowrap;background:linear-gradient(#ffffff,#fff2cf);border:3px solid var(--navy);border-radius:999px;overflow:hidden;box-shadow:0 4px 0 #123a5288,0 8px 18px #0e3a5233;color:var(--navy);font-weight:800;font-variant-numeric:tabular-nums}

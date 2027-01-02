@@ -31,6 +31,8 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     [173,290,4.1,27,1.10,43],[156,370,7.3,15,.78,31],
     [168,265,3.2,26,1.14,39],[86,120,5.2,22,.84,33]
   ];
+  // v5: measured silhouette top (world px) of every species at the current display scale. The giraffe's 112px neck is the league's best aerial reach.
+  const HEIGHTS = traits.map((t,id)=>animalInfo(id,t[5]*GALOPEBBLE_ANIMAL_SCALE).top);
   const homes = [[.036,.5],[.24,.29],[.23,.71],[.43,.5],[.57,.24],[.56,.76]];
   const players = [], scores = [0,0], trail = [], sparks = [];
   const ball = {x:600,y:center,z:0,vx:0,vy:0,vz:0,spin:0};
@@ -38,6 +40,8 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   let possession=null, lastTouch=0, exclusive=0, claimTeam=-1, passTarget=null;
   let stick={x:0,y:0}, charge=-1, notice="", noticeUntil=0, stoppage=0, pending=null, cpuSubAt=58;
   let autoSwitches=0, manualSwitches=0, switchCooldown=0, manualHold=0, passLock=0, switchLog=[];
+  // v5: goal celebration sequence (余韻), buffered header press, header HUD flag, last header kick, last kicker (scorer credit)
+  let goalShow=null, headBuf=0, headHint=false, lastHeader=null, lastKicker=null, lastLabel=null;
   let frame=0, prev=0, debt=0, hudTime=-1, nextTrail=0, renderCount=0;
   for(let team=0;team<2;team++) for(let slot=0;slot<6;slot++){
     players.push({team,slot,id:teams[team][slot],x:0,y:0,vx:0,vy:0,
@@ -64,7 +68,79 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
   }
   function keeperTarget(){
-    return teammate(players[0],keeperDir)||players[1];
+    return aimedTeammate(players[0],keeperDir,keeperHigh)||teammate(players[0],keeperDir)||players[1];
+  }
+  // v5 — angle-first aim assistant: the teammate standing where you point is the one who gets the pass.
+  // (v4's teammate() blended distance so a midfielder closer to the passer could steal a pass aimed at the far giraffe.)
+  function aimedTeammate(p,dir,high,hint){
+    const len=Math.hypot(dir.x,dir.y); if(len<0.001) return null;
+    const ax=dir.x/len, ay=dir.y/len;
+    let best=null, bestScore=-Infinity;
+    for(const q of players){
+      if(q.team!==p.team || q===p || q.slot===0) continue;
+      const dx=q.x-p.x, dy=q.y-p.y, d=Math.hypot(dx,dy)||1;
+      const cos=(dx*ax+dy*ay)/d;
+      if(cos<0.35) continue;
+      let score=cos - 0.05*Math.abs(d-(hint||200))/300;
+      if(high) score+=0.02*(HEIGHTS[q.id]/112);
+      if(score>bestScore){bestScore=score;best=q;}
+    }
+    return best && bestScore>=0.30 ? best : null;
+  }
+  // v5 — a dragged lob locks onto the teammate in the drag direction unless the drag clearly aims past them into space.
+  function lobMate(p,ax,ay,radius){
+    let best=null, bestScore=-Infinity;
+    for(const q of players){
+      if(q.team!==p.team || q===p || q.slot===0) continue;
+      const dx=q.x-p.x, dy=q.y-p.y, d=Math.hypot(dx,dy)||1;
+      const cos=(dx*ax+dy*ay)/d;
+      if(cos<0.35) continue;
+      const over=Math.max(0,radius-d)/Math.max(120,d);
+      let score=cos - 0.32*Math.max(0,over-0.5) + 0.03*(HEIGHTS[q.id]/112);
+      if(score>bestScore){bestScore=score;best=q;}
+    }
+    return best && bestScore>=0.60 ? best : null;
+  }
+  function direct(kind,x,y){
+    if(paused||disposed||finished||stoppage>0||goalShow||!possession)return false;
+    const high=kind==='cross',length=Math.hypot(x,y);
+    if(keeperHasRock()){
+      // Keeper keeps play live: the stick (or a drag on the pass button) only chooses the direction.
+      if(length>=9){keeperDir={x:x/length,y:y/length};}
+      else{const m=Math.hypot(stick.x,stick.y);if(m>.25)keeperDir={x:stick.x/m,y:stick.y/m};}
+      keeperHigh=high;keeperChoice=keeperTarget().slot;hud(true);
+      return true;
+    }
+    if(possession.team)return false;
+    const p=possession;
+    // Direction of the aim: drag vector, else the left stick, else forward.
+    let dir;
+    if(length>=9) dir={x:x/length,y:y/length};
+    else if(Math.hypot(stick.x,stick.y)>.2){const m=Math.hypot(stick.x,stick.y);dir={x:stick.x/m,y:stick.y/m};}
+    else if(high){const tx=Math.max(40,985-p.x),ty=center-p.y,tl=Math.hypot(tx,ty)||1;dir={x:tx/tl,y:ty/tl};}
+    else dir={x:1,y:0};
+    if(!high){
+      const q=aimedTeammate(p,dir,false);
+      if(q) aim=targeted(p,q,false);
+      else{
+        // nobody in the aim cone: a crisp ground pass into that space (labelled "スペースへ").
+        const step=length>=9?clamp(length,90,330):Math.max(150,traits[p.id][3]*6);
+        aim=plan(p,clamp(p.x+dir.x*step,118,1082),clamp(p.y+dir.y*step,115,650),false,null);
+      }
+    }else{
+      const radius=clamp(length*3.6,67,430);
+      const q=length>=9?lobMate(p,dir.x,dir.y,radius):aimedTeammate(p,dir,true);
+      if(q) aim=targeted(p,q,true);
+      else{
+        const step=length>=9?radius:Math.max(150,traits[p.id][3]*5);
+        const point={x:clamp(p.x+dir.x*step,118,1082),y:clamp(p.y+dir.y*step,115,650)};
+        // A teammate standing right on that spot still gets the lob.
+        let near=null,nd=1e9;
+        for(const t of players){ if(t.team!==p.team||t===p||t.slot===0) continue; const dd=dist(t,point); if(dd<nd){nd=dd;near=t;} }
+        aim=(near&&nd<58)?targeted(p,near,true):plan(p,point.x,point.y,true,null);
+      }
+    }
+    return true;
   }
   function plan(p,x,y,high,receiver){
     const length=Math.hypot(x-p.x,y-p.y)||1;
@@ -82,12 +158,28 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     return {p,x,y,dx,dy,high,lift,power:distance/travel,duration,receiver};
   }
   function targeted(p,q,high){
-    return plan(p,clamp(q.x+q.vx*.13,115,1085),clamp(q.y+q.vy*.13,118,647),high,q);
+    // v5: a lob leads the receiver by a slice of its flight time so a running teammate doesn't run away from its own cross.
+    let lead=.13;
+    if(high){const d=dist(p,q)||1; lead=Math.min(.5,clamp(.75+d/670,.82,1.85)*.38);}
+    return plan(p,clamp(q.x+q.vx*lead,115,1085),clamp(q.y+q.vy*lead,118,647),high,q);
+  }
+  // v5: where the free rock will first touch the ground again (same damping/gravity as freeRock).
+  function landingSpot(){
+    let x=ball.x,y=ball.y,z=ball.z,vx=ball.vx,vy=ball.vy,vz=ball.vz,t=0;
+    for(let i=0;i<160;i++){
+      const dt=1/60; x+=vx*dt;y+=vy*dt;z+=vz*dt;vz-=310*dt;t+=dt;
+      if(z<=0) return {x,y,t};
+      if(x<left-10||x>right+10||y<top-10||y>bottom+10) return {x,y,t};
+      const drag=Math.max(0,1-(z>.5?.14:1.04)*dt);vx*=drag;vy*=drag;
+    }
+    return {x,y,t};
   }
   function launch(a){
     if(!a||a.p!==possession)return;
     aim=null;
     kick(a.p,a.dx,a.dy,a.power,a.lift,a.receiver);
+    // v5: a lob stays locked on its receiver for the whole flight so control (and the header) stays with the intended target.
+    if(a.receiver&&!a.receiver.team&&a.receiver.slot!==0) passLock=Math.max(passLock,a.duration+.65);
     message((a.high?'浮き球　':'パス　')+(a.receiver?names[a.receiver.id]+' へ':'スペースへ'),1);
     hud(true);
   }
@@ -102,7 +194,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     hud(true);
   }
   function direct(kind,x,y){
-    if(paused||disposed||finished||stoppage>0||!possession)return false;
+    if(paused||disposed||finished||stoppage>0||goalShow||!possession)return false;
     const high=kind==='cross',length=Math.hypot(x,y);
     if(keeperHasRock()){
       // Keeper keeps play live: the stick (or a drag on the pass button) only chooses the direction.
@@ -113,23 +205,39 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     if(possession.team)return false;
     const p=possession;
-    if(length<9){
-      const target=high?{x:Math.max(40,985-p.x),y:center-p.y}:Math.hypot(stick.x,stick.y)>.2?stick:{x:1,y:0};
-      aim=targeted(p,teammate(p,target),high);
-    }else if(!high){
-      aim=targeted(p,teammate(p,{x:x/length,y:y/length}),false);
+    // Direction of the aim: drag vector, else the left stick, else forward.
+    let dir;
+    if(length>=9) dir={x:x/length,y:y/length};
+    else if(Math.hypot(stick.x,stick.y)>.2){const m=Math.hypot(stick.x,stick.y);dir={x:stick.x/m,y:stick.y/m};}
+    else if(high){const tx=Math.max(40,985-p.x),ty=center-p.y,tl=Math.hypot(tx,ty)||1;dir={x:tx/tl,y:ty/tl};}
+    else dir={x:1,y:0};
+    if(!high){
+      const q=aimedTeammate(p,dir,false);
+      if(q) aim=targeted(p,q,false);
+      else{
+        // nobody in the aim cone: a crisp ground pass into that space (labelled "スペースへ").
+        const step=length>=9?clamp(length,90,330):Math.max(150,traits[p.id][3]*6);
+        aim=plan(p,clamp(p.x+dir.x*step,118,1082),clamp(p.y+dir.y*step,115,650),false,null);
+      }
     }else{
       const radius=clamp(length*3.6,67,430);
-      const point={x:clamp(p.x+x/length*radius,118,1082),y:clamp(p.y+y/length*radius,115,650)};
-      const q=players.slice(1,6).filter(t=>t!==p).sort((a,b)=>dist(a,point)-dist(b,point))[0];
-      aim=dist(q,point)<49?targeted(p,q,true):plan(p,point.x,point.y,true,null);
+      const q=length>=9?lobMate(p,dir.x,dir.y,radius):aimedTeammate(p,dir,true);
+      if(q) aim=targeted(p,q,true);
+      else{
+        const step=length>=9?radius:Math.max(150,traits[p.id][3]*5);
+        const point={x:clamp(p.x+dir.x*step,118,1082),y:clamp(p.y+dir.y*step,115,650)};
+        // A teammate standing right on that spot still gets the lob.
+        let near=null,nd=1e9;
+        for(const t of players){ if(t.team!==p.team||t===p||t.slot===0) continue; const dd=dist(t,point); if(dd<nd){nd=dd;near=t;} }
+        aim=(near&&nd<58)?targeted(p,near,true):plan(p,point.x,point.y,true,null);
+      }
     }
     return true;
   }
   function hud(force=false){
     if(!force && hudTime===Math.ceil(remaining)) return;
     hudTime=Math.ceil(remaining);
-    onHud?.({time:hudTime,score:scores.slice(),active,notice,keeper:keeperHasRock(),keeperChoice,keeperHigh,attack:possession?.team===0,possTeam:possession?possession.team:-1, roster:teams.map(t=>t.slice()),pendingSub:pending?.slice()||null});
+    onHud?.({time:hudTime,score:scores.slice(),active,notice,keeper:keeperHasRock(),keeperChoice,keeperHigh,attack:possession?.team===0,possTeam:possession?possession.team:-1, heading:headHint||headBuf>0, goal:goalShow?goalShow.phase:null, roster:teams.map(t=>t.slice()),pendingSub:pending?.slice()||null});
   }
   function message(value, seconds=1.6){
     notice=value; noticeUntil=elapsed+seconds; hud(true);
@@ -176,6 +284,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   }
   function kick(p,dx,dy,power,lift,target=null){
     const length=Math.hypot(dx,dy)||1;dx/=length;dy/=length;
+    lastKicker=p;
     p.contact=.17;
     stadium.effect(target?'pass':'shot');
     burst(p.x+dx*22,p.y+dy*22,3,'#ffffff',target?5:9,target?70:130,target?.4:.55,target?2.2:3);
@@ -200,9 +309,58 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     return best;
   }
   function pass(p,aim){
-    const q=teammate(p,aim); if(!q)return;
+    const l=Math.hypot(aim.x,aim.y)||1;
+    const q=aimedTeammate(p,{x:aim.x/l,y:aim.y/l},false)||teammate(p,aim); if(!q)return;
     const dx=q.x+q.vx*.24-p.x,dy=q.y+q.vy*.24-p.y;
     kick(p,dx,dy,clamp(Math.hypot(dx,dy)*1.6+100,245,535)*traits[p.id][4],35,q);
+  }
+  function shoot(p,force,vertical){
+    const goal=p.team===0?right:left;
+    const offset=clamp(vertical,-1,1)*49;
+    kick(p,goal-p.x,center+offset-p.y,(380+force*320)*traits[p.id][4],45+force*80);
+  }
+  // ===== v5: ヘディングシュート (aerial header) =====
+  // The aerial window is the animal's real measured head height: キリン 112px > シカ 79 > サイ 70 > カンガルー/ゾウ 66 > ... > カメ 19.
+  function headReach(p){ return traits[p.id][3]+6+HEIGHTS[p.id]*0.10; }
+  function inHeadZone(p){
+    if(possession||goalShow) return false;
+    return ball.z>5 && ball.z<=HEIGHTS[p.id]*1.02 && dist(p,ball)<=headReach(p);
+  }
+  function aerialIncoming(p,horizon){
+    if(possession) return false;
+    let x=ball.x,y=ball.y,z=ball.z,vx=ball.vx,vy=ball.vy,vz=ball.vz;
+    const lim=HEIGHTS[p.id]*1.02, reach=headReach(p), steps=Math.round(horizon*60);
+    for(let i=0;i<steps;i++){
+      const dt=1/60;
+      x+=vx*dt;y+=vy*dt;z+=vz*dt;vz-=310*dt;
+      if(z<=0){z=0;vz=Math.abs(vz)>42?-vz*.28:0;}
+      const drag=Math.max(0,1-(z>.5?.14:1.04)*dt);vx*=drag;vy*=drag;
+      if(z>5 && z<=lim && Math.hypot(x-p.x,y-p.y)<=reach) return true;
+      if(x<left-15||x>right+15||y<top-15||y>bottom+15) return false;
+    }
+    return false;
+  }
+  function doHeader(p){
+    const goal=p.team===0?right:left, gd=Math.abs(goal-p.x);
+    let dirx=goal-p.x, diry=(center-p.y)*0.35;
+    if(p.team===0 && Math.abs(stick.y)>.15) diry=stick.y*Math.max(60,gd*0.5);
+    else if(p.team===1){const gk=players[0];diry=(gk.y>=center?-1:1)*Math.max(30,gd*0.22);}
+    const len=Math.hypot(dirx,diry)||1, dx=dirx/len, dy=diry/len;
+    const power=(520+clamp((ball.z)/ (HEIGHTS[p.id]||60),0,1)*90)*traits[p.id][4];
+    const vz=clamp((gd-300)*0.22,-130,40);
+    const hz=clamp(ball.z,10,HEIGHTS[p.id]*0.72);
+    headBuf=0; aim=null; charge=-1; passTarget=null; possession=null;
+    p.headAnim=.5; p.contact=.24; p.cool=.55;
+    lastHeader={t:+elapsed.toFixed(2),slot:p.slot,id:p.id,team:p.team,v:Math.round(power),vz:Math.round(vz),z:+hz.toFixed(1)};
+    stadium.effect('shot');
+    burst(p.x+dx*20,p.y+dy*20,hz+4,'#ffe066',16,190,.55,3.4);
+    burst(p.x+dx*20,p.y+dy*20,hz+4,'#ffffff',10,150,.45,2.6);
+    burst(p.x+dx*20,p.y+dy*20,hz+2,'#ffb12b',8,160,.6,3.0);
+    ball.x=p.x+dx*20; ball.y=p.y+dy*20; ball.z=hz;
+    ball.vx=dx*power; ball.vy=dy*power; ball.vz=vz;
+    lastTouch=p.team; lastKicker=p; exclusive=.22; claimTeam=p.team; trail.length=0;
+    message('ヘディング！ '+names[p.id],1.4);
+    hud(true);
   }
   function shoot(p,force,vertical){
     const goal=p.team===0?right:left;
@@ -283,7 +441,11 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       return;
     }
     if(p===press || p===passTarget){
-      steer(p,ball.x+ball.vx*.09,ball.y+ball.vy*.09,dt);return;
+      // v5: a receiver waiting under a lob runs to where the rock will LAND, not to where it currently is
+      // (tracking the moving ball made tall targets like the giraffe drift under the flight path and miss it).
+      if(p===passTarget && !possession && ball.z>4){const L=landingSpot();steer(p,L.x,L.y,dt);}
+      else steer(p,ball.x+ball.vx*.09,ball.y+ball.vy*.09,dt);
+      return;
     }
     const [hx,hy]=homes[p.slot];
     const depth=(ball.x-600)*sign;
@@ -353,8 +515,105 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     const q=keeperTarget();
     if(q.slot!==keeperChoice){keeperChoice=q.slot;hud(true);}
   }
+  // ===== v5: ゴール余韻 (goal celebration) =====
+  // On a goal the match freezes for a 2.55s celebration (confetti, scorer banner, cheering jump/spin, gentle zoom)
+  // followed by a 0.85s キックオフ ready beat. The clock stays paused the whole time (elapsed does not advance).
+  function startCelebration(team){
+    let sc=null;
+    if(lastKicker && lastKicker.team===team) sc=lastKicker;
+    else sc=players.filter(p=>p.team===team&&p.slot!==0).sort((a,b)=>dist(a,ball)-dist(b,ball))[0]||players[team*6+3];
+    goalShow={phase:'celebrate',t:0,hold:2.55,ready:.85,team,slot:sc.slot,id:sc.id,refill:0};
+    aim=null; charge=-1; headBuf=0; passLock=0; manualHold=0; lastHeader=null; headHint=false;
+    players.forEach(p=>{p.vx=0;p.vy=0;p.cheer=0;p.jumpZ=0;p.cheerPace=0;});
+    confettiRain(team,80);
+    message('⚽ '+names[sc.id]+' ゴール！　'+scores[0]+' – '+scores[1],goalShow.hold+1.1);
+    hud(true);
+  }
+  function confettiRain(team,count){
+    const gx0=team===0?right:left, inward=team===0?-1:1;
+    for(let i=0;i<count;i++){
+      const lf=1.15+Math.random()*1.35;
+      sparks.push({x:gx0+inward*(40+Math.random()*330),y:center+(Math.random()-.5)*300,z:60+Math.random()*190,
+        vx:inward*(Math.random()*90+10),vy:(Math.random()-.5)*240,vz:40+Math.random()*230,life:lf,max:lf,
+        color:CONFETTI[(i+(count>100?0:3))%CONFETTI.length],size:4.2+Math.random()*4.6,spin:Math.random()*6});
+    }
+  }
+  function tickGoal(dt){
+    const gs=goalShow; gs.t+=dt;
+    if(gs.phase==='celebrate'){
+      freeRock(dt);
+      for(const p of players){
+        if(p.team===gs.team){ p.cheer=(p.cheer||0)+dt; p.phase+=dt*(p.slot===gs.slot?17:13); }
+      }
+      if(gs.t>gs.hold*0.48 && !gs.refill){ gs.refill=1; confettiRain(gs.team,46); }
+      if(gs.t>=gs.hold){
+        reset(1-gs.team,"キックオフ");
+        stoppage=0;
+        gs.phase='ready'; gs.t=0;
+        players.forEach(p=>{p.cheer=0;p.cheerPace=0;p.jumpZ=0;});
+      }
+      return;
+    }
+    if(gs.t>=gs.ready){ goalShow=null; hud(true); }
+  }
+  function drawGoalShow(width,height,ratio){
+    const gs=goalShow, team=gs.team;
+    const deep=team===0?'#c06c05':'#0a938d';
+    const base=Math.min(width,height*1.45);
+    const F=(px,it)=>'900 '+(it?'italic ':'')+Math.round(px)+'px system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif';
+    ctx.save(); ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.lineJoin='round';
+    if(gs.phase==='celebrate'){
+      const t=gs.t, pop=1-Math.pow(1-clamp(t/.30,0,1),3), wob=1+Math.sin(t*8)*.025, bob=Math.sin(t*3.3)*base*.010;
+      const big=Math.max(8,Math.round(base*.118*pop*wob));
+      const cy=Math.max(height*.30,150*ratio+big*.62)+bob;
+      const glow=ctx.createRadialGradient(width/2,cy,big*.1,width/2,cy,big*3.1);
+      glow.addColorStop(0,team===0?'rgba(255,214,102,.40)':'rgba(90,240,230,.36)'); glow.addColorStop(1,'rgba(255,255,255,0)');
+      ctx.fillStyle=glow; ctx.beginPath(); ctx.ellipse(width/2,cy,big*3.1,big*1.5,0,0,Math.PI*2); ctx.fill();
+      ctx.font=F(big,true);
+      // sticker lettering: navy outline → white rim → warm gradient fill
+      ctx.lineWidth=big*.20; ctx.strokeStyle='#123a52'; ctx.strokeText('ゴール！',width/2,cy);
+      ctx.lineWidth=Math.max(1,big*.085); ctx.strokeStyle='#ffffff'; ctx.strokeText('ゴール！',width/2,cy);
+      const grd=ctx.createLinearGradient(0,cy-big*.42,0,cy+big*.42); grd.addColorStop(0,'#ffe647'); grd.addColorStop(.55,'#ffb12b'); grd.addColorStop(1,'#ff6a1a');
+      ctx.fillStyle=grd; ctx.fillText('ゴール！',width/2,cy);
+      // scorer pill: [ball] キリン ゴール！
+      const ps=Math.max(6,Math.round(base*.046*clamp(t/.34,0,1)));
+      const nameTxt=names[gs.id]+' ゴール！';
+      ctx.font=F(ps,false);
+      const tw=ctx.measureText(nameTxt).width, br=ps*.55, gap=ps*.3, padX=ps*.85;
+      const pw=br*2+gap+tw+padX*2, ph=ps*1.7, py=cy+big*.52+ph*.75;
+      const px=width/2-pw/2;
+      ctx.fillStyle=deep; ctx.strokeStyle='#ffffff'; ctx.lineWidth=Math.max(2,ps*.14);
+      ctx.beginPath(); ctx.roundRect(px,py-ph/2,pw,ph,ph/2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle='#123a52'; ctx.lineWidth=Math.max(1,ps*.06); ctx.beginPath(); ctx.roundRect(px,py-ph/2,pw,ph,ph/2); ctx.stroke();
+      ctx.fillStyle='#fffaf0'; ctx.beginPath(); ctx.arc(px+padX+br,py,br,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle='#123a52'; ctx.lineWidth=Math.max(1.2,ps*.09); ctx.stroke();
+      ctx.fillStyle='#33415c'; for(const o of [[0,0],[-.45,.1],[.42,-.36],[.1,.6]]){ctx.beginPath();ctx.arc(px+padX+br+o[0]*br,py+o[1]*br,br*.26,0,Math.PI*2);ctx.fill();}
+      ctx.textAlign='left'; ctx.fillStyle='#ffffff';
+      ctx.strokeStyle='#123a52'; ctx.lineWidth=Math.max(1.5,ps*.1); ctx.strokeText(nameTxt,px+padX+br*2+gap,py+ps*.03);
+      ctx.fillText(nameTxt,px+padX+br*2+gap,py+ps*.03);
+      ctx.textAlign='center';
+      // score pill
+      const ss=Math.max(5,Math.round(base*.034));
+      const scoreTxt=(team===0?'アンバー':'ジェイド')+'　'+scores[0]+' – '+scores[1]+'　'+(team===0?'ジェイド':'アンバー');
+      ctx.font=F(ss,false);
+      const sw=ctx.measureText(scoreTxt).width+ss*1.3, sy=py+ph*.5+ss*1.45;
+      ctx.fillStyle='rgba(18,58,82,.9)'; ctx.beginPath(); ctx.roundRect(width/2-sw/2,sy-ss*.78,sw,ss*1.56,ss*.78); ctx.fill();
+      ctx.fillStyle='#ffe066'; ctx.fillText(scoreTxt,width/2,sy+ss*.02);
+    }else{
+      const k=1-clamp(gs.t/gs.ready,0,1);
+      const fs=Math.max(6,Math.round(base*.075*(1+(1-k)*.25)));
+      ctx.globalAlpha=clamp(k*1.8,0,1);
+      ctx.font=F(fs,true);
+      const y=Math.max(height*.29,150*ratio+fs*.5);
+      ctx.lineWidth=fs*.16; ctx.strokeStyle='#123a52'; ctx.strokeText('キックオフ！',width/2,y);
+      ctx.fillStyle='#ffffff'; ctx.fillText('キックオフ！',width/2,y);
+      ctx.globalAlpha=1;
+    }
+    ctx.restore();
+  }
   function tick(dt){
     stepSparks(dt);
+    if(goalShow){tickGoal(dt);return;}
     if(stoppage>0){stoppage-=dt;return;}
     elapsed+=dt;remaining=Math.max(0,180-elapsed);
     if(!remaining){finished=true;hud(true);onEnd?.(scores.slice());return;}
@@ -369,6 +628,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     for(const p of players){
       p.cool=Math.max(0,p.cool-dt);p.decision-=dt;
+      if(p.headAnim) p.headAnim=Math.max(0,p.headAnim-dt);
       if(p===possession)p.hold+=dt;
       if(p===passTarget && p.team===0 && Math.hypot(stick.x,stick.y)<.16)cpu(p,press[p.team],dt);
       else if(p===players[0] && p===possession)keeperHold(p,dt);
@@ -385,24 +645,25 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     if(possession)dribble(possession,dt);
     else freeRock(dt);
     if(!possession&&aim){aim=null;hud(true);}
+    // v5 — buffered シュート press becomes a header the moment a lob/cross enters the active player's aerial zone.
+    headBuf=Math.max(0,headBuf-dt);
+    if(!possession && headBuf>0){
+      const hp=players[active];
+      if(hp && hp.team===0 && inHeadZone(hp)) doHeader(hp);
+    }
     if(ball.x<left || ball.x>right){
       if(Math.abs(ball.y-center)<55 && ball.z<55){
         const scorer=ball.x>right?0:1;scores[scorer]++;stadium.effect("goal");
-        const gx0=ball.x>right?right:left, inward=ball.x>right?-1:1;
-        for(let i=0;i<140;i++){
-          const lf=1.2+Math.random()*1.1;
-          sparks.push({x:gx0+inward*Math.random()*260,y:center+(Math.random()-.5)*250,z:24+Math.random()*150,
-            vx:inward*(Math.random()*140-20),vy:(Math.random()-.5)*280,vz:30+Math.random()*230,life:lf,max:lf,
-            color:CONFETTI[i%CONFETTI.length],size:4.2+Math.random()*4.4,spin:Math.random()*6});
-        }
-        reset(1-scorer,scorer===0?"ゴール！":"相手チームのゴール");return;
+        confettiRain(scorer,140);
+        startCelebration(scorer);return;
       }
       restartOut(ball.x<left?0:1,true);return;
     }
     if(ball.y<top || ball.y>bottom){restartOut(0,false);return;}
+    // v5: aerial control window derives from the species' measured head height (キリン 112px, シカ 79 … カメ 19).
     const candidates=players.filter(p=>p!==possession && p.cool<=0 && !keeperShield &&
       (exclusive<=0 || claimTeam===p.team) && (!possession || (p.team!==possession.team && possession.hold>.42)) &&
-      ball.z<((p.id===10||p.id===16)?42:p.slot===0?38:18));
+      ball.z<Math.max((p.id===10||p.id===16)?42:(p.slot===0?38:18),HEIGHTS[p.id]*0.45));
     candidates.sort((a,b)=>dist(a,ball)-dist(b,ball));
     for(const p of candidates){
       const reach=traits[p.id][3]*(possession ? .67 : .86)+(p.slot===0?12:0);
@@ -433,6 +694,11 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     nextTrail-=dt;
     if(nextTrail<=0){nextTrail=.035;trail.push({x:ball.x,y:ball.y,z:ball.z});if(trail.length>7)trail.shift();}
+    // v5: tell the HUD when the active player can head a cross right now (or within the next 0.8s, the same window a シュート press buffers) so シュート lights up.
+    const hp=players[active];
+    // v5: tell the HUD when the active player can head a cross right now (or within the next 0.8s, the same window a シュート press buffers) so シュート lights up.
+    const headNow=!keeperShield && possession?.team!==0 && !!hp && (headBuf>0 || inHeadZone(hp) || aerialIncoming(hp,0.8));
+    if(headNow!==headHint){headHint=headNow;hud(true);}
     hud();
   }
   function rock(){
@@ -465,13 +731,29 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     // v4: if the WebGL context was lost or the GL state went bad, keep the match running on the 2D fallback renderer.
     if(scene){ if(scene.lost() || (renderCount%30===29 && !scene.healthy())) scene=null; }
     renderCount++;
-    const w=canvas.clientWidth||1200,h=canvas.clientHeight||780;
+    const [w,h]=measure();
     const ratio=Math.min(2,window.devicePixelRatio||1);
     const width=Math.round(w*ratio),height=Math.round(h*ratio);
     if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
     if(layer.width!==width||layer.height!==height){layer.width=width;layer.height=height;}
     const keeper=keeperHasRock();
+    // v5: the DOM GK banner sits above the canvas — remember its box so target pills never hide behind it (iPhone landscape).
+    const keeperEl=document.getElementById("keeper");
+    let kb=null;
+    if(keeper&&keeperEl&&!keeperEl.hidden){const r=keeperEl.getBoundingClientRect(); if(r.width>0&&r.height>0) kb={l:r.left*ratio,t:r.top*ratio,r:r.right*ratio,b:r.bottom*ratio};}
     const arrow=keeper?targeted(players[0],players[keeperChoice],keeperHigh):aim;
+    // v5: cheering jump/spin during the goal celebration, and the little leap of a header.
+    const cheerNow=!!(goalShow&&goalShow.phase==='celebrate');
+    for(const p of players){
+      if(cheerNow&&p.team===goalShow.team){
+        const hero=p.slot===goalShow.slot, w=p.cheer||0;
+        p.jumpZ=hero?Math.abs(Math.sin(w*7.6))*Math.max(0,27-w*4.2):Math.abs(Math.sin(w*6.4+p.slot*1.25))*11;
+        p.cheerPace=hero?1:0.85;
+      }else{
+        p.jumpZ=p.headAnim>0?Math.sin((1-p.headAnim/.5)*Math.PI)*20:0;
+        p.cheerPace=0;
+      }
+    }
     // v4: catching the rock with the keeper no longer forces the full-pitch overview — the current camera mode/zoom stays put.
     const overview=camera.mode===2;
     let scale=overview?Math.min(width/(width<height?1120:1340),height/650):Math.min(height/(camera.mode===1?276:365),width/410);
@@ -481,6 +763,11 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     if(arrow&&!overview&&!keeper){
       scale=Math.min(scale,width/(Math.abs(arrow.x-ball.x)+220),height/(Math.abs(arrow.y-ball.y)*.8+230));
       tx=(arrow.x+ball.x)/2;ty=(arrow.y+ball.y)/2;
+    }
+    if(cheerNow){
+      const hero=players[goalShow.team*6+goalShow.slot]||focus;
+      tx=hero.x+clamp((ball.x-hero.x)*.3,-60,60); ty=hero.y*.55+ball.y*.45;
+      if(!overview) scale*=1+0.13*(1-Math.pow(1-clamp(goalShow.t/.55,0,1),3));
     }
     const follow=1-Math.exp(-delta*(arrow?18:8));
     camera.x+=(tx-camera.x)*follow;camera.y+=(ty-camera.y)*follow;
@@ -500,17 +787,25 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       ctx.save();ctx.setTransform(scale,0,0,scale,width/2-cx*scale,height/2-cy*scale);
       ctx.drawImage(backdrop,0,0);
       for(const p of players){
-        drawAnimal(ctx,p.id,p.x,p.y-6,traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE,p.angle,p.phase,Math.hypot(p.vx,p.vy)/traits[p.id][0]);
+        drawAnimal(ctx,p.id,p.x,p.y-6-(p.jumpZ||0)*0.75,traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE,p.angle,p.phase,p.cheerPace||Math.hypot(p.vx,p.vy)/traits[p.id][0]);
       }
       rock();ctx.restore();
       ctx.setTransform(1,0,0,1,0,0);
     }
     const now=performance.now();
-    function label(x,y,text,color){
+    function label(x,y,text,color,avoid){
       ctx.font='bold '+Math.round(13*ratio)+'px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
       const span=ctx.measureText(text).width+18*ratio;
       x=clamp(x,span/2+2*ratio,width-span/2-2*ratio);
       y=clamp(y,22*ratio,height-18*ratio);
+      // v5: never let a target pill hide behind the white GK banner at top center (seen on iPhone landscape).
+      let moved=false;
+      if(avoid && x+span/2>avoid.l-4*ratio && x-span/2<avoid.r+4*ratio && y-12*ratio<avoid.b+4*ratio && y+12*ratio>avoid.t-4*ratio){
+        const below=avoid.b+18*ratio, above=avoid.t-18*ratio;
+        y = below<=height-18*ratio ? below : Math.max(22*ratio,above);
+        moved=true;
+      }
+      lastLabel={x,y,span,text,avoided:moved,t:now};
       ctx.fillStyle='#14324aee';ctx.beginPath();ctx.roundRect(x-span/2,y-12*ratio,span,24*ratio,12*ratio);ctx.fill();
       ctx.strokeStyle='#ffffff';ctx.lineWidth=2*ratio;ctx.stroke();
       ctx.fillStyle=color;ctx.fillText(text,x,y+0.5*ratio);
@@ -605,7 +900,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
         ctx.strokeStyle=ringCol;ctx.lineWidth=3.2*ratio;ctx.beginPath();ctx.ellipse(x,y,22*ratio,12*ratio,0,0,Math.PI*2);ctx.stroke();
         ctx.fillStyle='rgba(255,255,255,.92)';ctx.beginPath();ctx.ellipse(x,y,4*ratio,2.2*ratio,0,0,Math.PI*2);ctx.fill();
         const lblAbove=y-34*ratio;
-        label(x,lblAbove<66*ratio?y+32*ratio:lblAbove,text,'#fff7b8');
+        label(x,lblAbove<66*ratio?y+32*ratio:lblAbove,text,'#fff7b8',kb);
       }else{
         // v4: target is off-screen (e.g. GK aiming in 標準 view) — an unmistakable edge pointer still aims at the teammate, label inside the viewport.
         const [ox,oy]=project(ball.x,ball.y,8);
@@ -626,7 +921,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
         const horiz=Math.abs(dirx)>=Math.abs(diry);
         const lx=horiz?ex-dirx*22*ratio:ex;
         const ly=horiz?ey-36*ratio:ey-diry*38*ratio;
-        label(lx,ly,text,'#fff7b8');
+        label(lx,ly,text,'#fff7b8',kb);
       }
       ctx.restore();
     }
@@ -654,7 +949,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       else{ctx.beginPath();ctx.arc(0,0,Math.max(1.2,s.size*ratio*.7),0,Math.PI*2);ctx.fill();}
       ctx.restore();
     }
-    if(!overview){
+    if(!overview && !goalShow){
       const narrow=w<600;
       const mapW=Math.min(126,w*.24),mapH=mapW*.565;
       ctx.save();ctx.scale(ratio,ratio);ctx.translate((w-mapW)/2,narrow?h-mapH-152:h-mapH-10);
@@ -671,6 +966,8 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       ctx.strokeStyle='#ffffff';ctx.lineWidth=1.4;ctx.stroke();
       ctx.restore();
     }
+    // ---- v5: goal celebration banner (3D / 2D fallback, portrait / landscape) ----
+    if(goalShow) drawGoalShow(width,height,ratio);
   }
   function run(stamp){
     if(disposed||finished)return;
@@ -682,13 +979,36 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     if(!finished&&!disposed)frame=requestAnimationFrame(run);
   }
+  // v5 — rotation / resize hardening for iPhone Safari.
+  // v4 relied only on the next rAF frame re-reading canvas.clientWidth/Height, so a stalled frame loop or a late
+  // layout update after rotating left the pitch (and its WebGL viewport) at the old orientation's size.
+  // Now every rotation/resize redraws immediately (plus a few follow-ups for iOS Safari's late viewport update)
+  // and restarts the animation loop if it had stalled.
+  let resizeTimers=[], resizeQueued=false;
+  function measure(){
+    let w=canvas.clientWidth,h=canvas.clientHeight;
+    if(!w||!h){const par=canvas.parentElement; w=w||par?.clientWidth||window.innerWidth||1200; h=h||par?.clientHeight||window.innerHeight||780;}
+    return [w,h];
+  }
+  function onViewportChange(){
+    if(disposed)return;
+    render(0);
+    if(!resizeQueued){resizeQueued=true;requestAnimationFrame(()=>{resizeQueued=false;if(!disposed)render(0);});}
+    for(const d of [80,220,480,900]) resizeTimers.push(setTimeout(()=>{if(!disposed)render(0);},d));
+    hud(true);
+    if(!finished){cancelAnimationFrame(frame);prev=0;frame=requestAnimationFrame(run);}
+  }
+  window.addEventListener("resize",onViewportChange);
+  window.addEventListener("orientationchange",onViewportChange);
+  if(window.visualViewport) window.visualViewport.addEventListener("resize",onViewportChange);
+  if(window.screen&&window.screen.orientation&&window.screen.orientation.addEventListener) window.screen.orientation.addEventListener("change",onViewportChange);
   reset(0,"キックオフ");render();frame=requestAnimationFrame(run);
   return {
     camera(){camera.mode=(camera.mode+1)%3;render();return modes[camera.mode]},
     move(x,y){stick={x:clamp(x||0,-1,1),y:clamp(y||0,-1,1)};},
     direct,
     release(){
-      if(paused||finished||disposed)return;
+      if(paused||finished||disposed||goalShow)return;
       if(keeperHasRock()){launchKeeper();return;}
       if(aim)launch(aim);
     },
@@ -700,7 +1020,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       if(confirm){stoppage=0;launchKeeper();}else hud(true);
     },
     action(name){
-      if(paused||finished||disposed||stoppage>0)return;
+      if(paused||finished||disposed||stoppage>0||goalShow)return;
       if(keeperHasRock()){
         if(name==='pass'){keeperHigh=false;launchKeeper();}
         else if(name==='cross'){keeperHigh=true;launchKeeper();}
@@ -713,7 +1033,16 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
         const options=players.slice(0,6).filter(q=>q!==p&&q.slot!==0).sort((a,b)=>dist(a,ball)-dist(b,ball));
         active=options[0].slot;charge=-1;manualHold=.75;manualSwitches++;switchLog.push({t:+elapsed.toFixed(2),slot:active,auto:false});if(switchLog.length>30)switchLog.shift();hud(true);return;
       }
-      if(name==="shootDown"){charge=elapsed;return;}
+      if(name==="shootDown"){
+        // v5: no rock at my feet but a lob/cross is arriving in my aerial zone → arm the header (buffered ~0.85s).
+        if(!possession && p && p.team===0 && (inHeadZone(p)||aerialIncoming(p,0.8))){headBuf=.85;headHint=true;hud(true);return;}
+        charge=elapsed;return;
+      }
+      if(name==="shootUp" && !possession && headBuf>0){
+        // buffered header: fires now if the rock is in the zone, otherwise the buffer keeps running until it arrives.
+        if(p && p.team===0 && inHeadZone(p)) doHeader(p);
+        charge=-1;return;
+      }
       if(p===possession){
         if(name==="pass")pass(p,Math.hypot(stick.x,stick.y)>.2?stick:{x:1,y:(center-p.y)/450});
         if(name==="shootUp")shoot(p,clamp(.25+(elapsed-(charge<0?elapsed:charge))/.85,.25,1),
@@ -733,17 +1062,20 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       pending=[slot,bench];if(stoppage>0||keeperHasRock()){changes();message("選手交代");}
       else message("次のプレー停止で交代");return true;
     },
-    destroy(){try{scene?.dispose();}catch(e){}canvas.removeEventListener("webglcontextlost",onContextLost);disposed=true;cancelAnimationFrame(frame);},
+    destroy(){try{scene?.dispose();}catch(e){}canvas.removeEventListener("webglcontextlost",onContextLost);window.removeEventListener("resize",onViewportChange);window.removeEventListener("orientationchange",onViewportChange);if(window.visualViewport)window.visualViewport.removeEventListener("resize",onViewportChange);if(window.screen&&window.screen.orientation&&window.screen.orientation.removeEventListener)window.screen.orientation.removeEventListener("change",onViewportChange);resizeTimers.forEach(clearTimeout);resizeTimers=[];disposed=true;cancelAnimationFrame(frame);},
     __test:{
       renderer(){return scene?(scene.lost()?'lost':(scene.healthy()?'3d':'bad')):'2d';},
       state(){
         return {elapsed,remaining,possession:possession?players.indexOf(possession):-1,keeper:keeperHasRock(),keeperDir:{...keeperDir},
-          keeperHigh,keeperChoice,aim:aim?{x:aim.x,y:aim.y,high:aim.high,receiver:aim.receiver?aim.receiver.slot:null}:null,
+          keeperHigh,keeperChoice,aim:aim?{x:aim.x,y:aim.y,high:aim.high,receiver:aim.receiver?aim.receiver.slot:null,duration:+aim.duration.toFixed(2)}:null,
           active,scores:scores.slice(),finished,paused,autoSwitches,manualSwitches,switchCooldown,manualHold,passLock,cameraMode:camera.mode,charge,switchLog:switchLog.slice(-12),
-          players:players.map(p=>({team:p.team,slot:p.slot,x:p.x,y:p.y,vx:p.vx,vy:p.vy})),
+          goal:goalShow?{phase:goalShow.phase,t:+goalShow.t.toFixed(2),hold:goalShow.hold,ready:goalShow.ready,team:goalShow.team,slot:goalShow.slot,id:goalShow.id}:null,
+          headBuf:+headBuf.toFixed(2),heading:headHint||headBuf>0,lastHeader:lastHeader?{...lastHeader}:null,heights:HEIGHTS.map(v=>+v.toFixed(1)),
+          players:players.map(p=>({team:p.team,slot:p.slot,id:p.id,x:p.x,y:p.y,vx:p.vx,vy:p.vy,cool:p.cool,cheer:p.cheer||0,jumpZ:p.jumpZ||0})),
           ball:{x:ball.x,y:ball.y,z:ball.z,vx:ball.vx,vy:ball.vy,vz:ball.vz}};
       },
       view(){return {...viewNow};},
+      label(){return lastLabel?{...lastLabel}:null;},
       project(x,y,z=0){
         const {cx,cy,scale,distance,width,height}=viewNow;
         const k=scale/(1-(.75*(y-cy)+.66144*z)/distance);
