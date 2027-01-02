@@ -1,6 +1,8 @@
 // Galopebble 3D — exaggerated original cast ("designer-vinyl mascot league").
 // Every species gets one bold, readable signature silhouette feature.
 // Local coordinates: hundredths of the animal's nominal size — x forward, y sideways, z up.
+// v4: all animals drawn 1.22× larger (was 1.32 → now 1.61 of the silhouette length). Cursors, rings, shadows, gauge & lobby framing all derive from this one value.
+globalThis.GALOPEBBLE_ANIMAL_SCALE = 1.61;
 globalThis.animalModel = (() => {
   const INK='#24202b', IVORY='#fff1cc', WHITE='#fffaf0', PINK='#f3a6b4';
 

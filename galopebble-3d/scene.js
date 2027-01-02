@@ -217,7 +217,7 @@ function createPitch3D(canvas, turf) {
       if(!portrait){goal(100);goal(1100);props();}
       for(const p of players){
         transform(p.x,p.y,p.angle);
-        const size=traits[p.id][5]*1.32;
+        const size=traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE;
         // Soft two-layer contact shadow sized to each silhouette.
         const info=animalInfo(p.id,size);
         ball(0,0,.04,info.shadowA,info.shadowB,.3,'#0f4023',.24);
@@ -247,6 +247,9 @@ function createPitch3D(canvas, turf) {
     dispose(){
       gl.deleteTexture(texture);gl.deleteBuffer(instances);gl.deleteBuffer(vertices);
       gl.deleteProgram(program);
-    }
+    },
+    // v4: lets the game drop to the 2D fallback when the GPU context is lost or the GL state has gone bad.
+    lost(){return gl.isContextLost();},
+    healthy(){return !gl.isContextLost() && gl.getError()===gl.NO_ERROR;}
   };
 }

@@ -5,7 +5,12 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   const backdrop = document.createElement("canvas");
   backdrop.width = 1200; backdrop.height = 780;
   drawArena(backdrop.getContext("2d"), venue);
-  const scene=createPitch3D(canvas,backdrop);
+  // v4 hardening: if WebGL2 is unavailable or the GPU context is lost (memory pressure, background tab), the match keeps
+  // playing on the 2D fallback renderer instead of throwing or leaving a blank pitch.
+  let scene=null;
+  try{scene=createPitch3D(canvas,backdrop);}catch(e){scene=null;}
+  const onContextLost=e=>{e.preventDefault();scene=null;};
+  canvas.addEventListener("webglcontextlost",onContextLost);
   const center = 382.5, left = 100, right = 1100, top = 100, bottom = 665;
   const colors = ["#ffb12b", "#19e0d2"];
   const CONFETTI = ["#ffb12b", "#19e0d2", "#fff27a", "#ff4fa3", "#ffffff", "#7c5cff", "#ff7a3d"];
@@ -32,7 +37,8 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   let active=3, remaining=180, elapsed=0, paused=false, finished=false, disposed=false;
   let possession=null, lastTouch=0, exclusive=0, claimTeam=-1, passTarget=null;
   let stick={x:0,y:0}, charge=-1, notice="", noticeUntil=0, stoppage=0, pending=null, cpuSubAt=58;
-  let frame=0, prev=0, debt=0, hudTime=-1, nextTrail=0;
+  let autoSwitches=0, manualSwitches=0, switchCooldown=0, manualHold=0, passLock=0, switchLog=[];
+  let frame=0, prev=0, debt=0, hudTime=-1, nextTrail=0, renderCount=0;
   for(let team=0;team<2;team++) for(let slot=0;slot<6;slot++){
     players.push({team,slot,id:teams[team][slot],x:0,y:0,vx:0,vy:0,
       angle:team*Math.PI,phase:slot*.9,cool:0,hold:0,decision:0,fatigue:0});
@@ -144,7 +150,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     return changed;
   }
   function give(p){
-    aim=null; possession=p; p.hold=0; p.nextTouch=p.phase; p.decision=.33; lastTouch=p.team; passTarget=null;
+    aim=null; possession=p; p.hold=0; p.nextTouch=p.phase; p.decision=.33; lastTouch=p.team; passTarget=null; passLock=0;
     ball.vx=ball.vy=ball.vz=ball.z=0;
     if(!p.team){active=p.slot;charge=-1;}
     if(keeperHasRock()){
@@ -174,7 +180,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     stadium.effect(target?'pass':'shot');
     burst(p.x+dx*22,p.y+dy*22,3,'#ffffff',target?5:9,target?70:130,target?.4:.55,target?2.2:3);
     if(!target)burst(p.x+dx*22,p.y+dy*22,3,'#ffe066',6,90,.6,2.6);
-    possession=null; passTarget=target;aim=null;charge=-1;
+    possession=null; passTarget=target;passLock=target&&!target.team?(lift>100?1.35:.75):0;aim=null;charge=-1;
     ball.x=p.x+dx*21;ball.y=p.y+dy*21; ball.z=3;
     ball.vx=dx*power;ball.vy=dy*power;ball.vz=lift;
     p.cool=.40;lastTouch=p.team;exclusive=.10;claimTeam=p.team;
@@ -236,7 +242,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     p.x=clamp(p.x+p.vx*dt,left+5,right-5);p.y=clamp(p.y+p.vy*dt,top+4,bottom-4);
     const pace=Math.hypot(p.vx,p.vy)/speed;
     const cycle=gait(p.id,pace);
-    p.phase+=Math.PI*2*Math.hypot(p.vx,p.vy)*dt/(cycle.stride*traits[p.id][5]*1.32/103);
+    p.phase+=Math.PI*2*Math.hypot(p.vx,p.vy)*dt/(cycle.stride*traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE/103);
     p.contact=Math.max(0,(p.contact||0)-dt);
     p.fatigue=clamp(p.fatigue+(pace>.76?dt*(p.id===0?.021:p.id===4?.006:.012):-dt*.016),0,1);
   }
@@ -319,7 +325,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     }
     const contact=hop?foot.planted:foot.planted||footCycle(p.id,p.phase,pace,true,true).planted;
     if((p.phase>=p.nextTouch&&contact)||ahead<radius*.5){
-      const travel=step*stride*traits[p.id][5]*1.32/(103*2*Math.PI);
+      const travel=step*stride*traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE/(103*2*Math.PI);
       const interval=clamp(travel/speed,.10,.42);
       const lead=radius+travel*(p.id===0?.30:p.id===5?.07:.15);
       const gain=1.04/(1-Math.exp(-1.04*interval));
@@ -405,6 +411,26 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
         give(p);break;
       }
     }
+    // v4 — Smart auto-switch: while amber is off the ball, control goes to the amber teammate closest to the rock.
+    // GK is only eligible right inside amber's goalmouth; hysteresis (24px) + 0.3s cooldown prevent flicker.
+    switchCooldown=Math.max(0,switchCooldown-dt); manualHold=Math.max(0,manualHold-dt); passLock=Math.max(0,passLock-dt);
+    if(!keeperShield && charge<0 && manualHold<=0 && switchCooldown<=0 && !aim && passLock<=0 && possession?.team!==0){
+      const cur=players[active];
+      const goalmouth=ball.x<left+135 && Math.abs(ball.y-center)<120;
+      let best=null,bestD=Infinity;
+      for(const q of players){
+        if(q.team!==0) continue;
+        if(q.slot===0 && !goalmouth) continue;
+        const d=dist(q,ball);
+        if(d<bestD){bestD=d;best=q;}
+      }
+      if(best && best.slot!==active){
+        const curD=dist(cur,ball), curEligible=cur.slot!==0 || goalmouth;
+        if(!curEligible || bestD+24<curD){
+          active=best.slot; charge=-1; switchCooldown=.3; autoSwitches++; switchLog.push({t:+elapsed.toFixed(2),slot:active,auto:true}); if(switchLog.length>30)switchLog.shift(); hud(true);
+        }
+      }
+    }
     nextTrail-=dt;
     if(nextTrail<=0){nextTrail=.035;trail.push({x:ball.x,y:ball.y,z:ball.z});if(trail.length>7)trail.shift();}
     hud();
@@ -436,6 +462,9 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
   const camera={x:600,y:center,mode:0};
   const modes=['標準','近距離','全体'];
   function render(delta=.016){
+    // v4: if the WebGL context was lost or the GL state went bad, keep the match running on the 2D fallback renderer.
+    if(scene){ if(scene.lost() || (renderCount%30===29 && !scene.healthy())) scene=null; }
+    renderCount++;
     const w=canvas.clientWidth||1200,h=canvas.clientHeight||780;
     const ratio=Math.min(2,window.devicePixelRatio||1);
     const width=Math.round(w*ratio),height=Math.round(h*ratio);
@@ -443,12 +472,13 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
     if(layer.width!==width||layer.height!==height){layer.width=width;layer.height=height;}
     const keeper=keeperHasRock();
     const arrow=keeper?targeted(players[0],players[keeperChoice],keeperHigh):aim;
-    const overview=camera.mode===2||keeper;
+    // v4: catching the rock with the keeper no longer forces the full-pitch overview — the current camera mode/zoom stays put.
+    const overview=camera.mode===2;
     let scale=overview?Math.min(width/(width<height?1120:1340),height/650):Math.min(height/(camera.mode===1?276:365),width/410);
     const focus=players[active];
     let tx=ball.x+clamp((focus.x-ball.x)*.2,-60,60)+clamp(ball.vx*.1,-42,42);
     let ty=ball.y+clamp((focus.y-ball.y)*.18,-40,40)+clamp(ball.vy*.08,-35,35);
-    if(arrow&&!overview){
+    if(arrow&&!overview&&!keeper){
       scale=Math.min(scale,width/(Math.abs(arrow.x-ball.x)+220),height/(Math.abs(arrow.y-ball.y)*.8+230));
       tx=(arrow.x+ball.x)/2;ty=(arrow.y+ball.y)/2;
     }
@@ -470,7 +500,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       ctx.save();ctx.setTransform(scale,0,0,scale,width/2-cx*scale,height/2-cy*scale);
       ctx.drawImage(backdrop,0,0);
       for(const p of players){
-        drawAnimal(ctx,p.id,p.x,p.y-6,traits[p.id][5]*1.32,p.angle,p.phase,Math.hypot(p.vx,p.vy)/traits[p.id][0]);
+        drawAnimal(ctx,p.id,p.x,p.y-6,traits[p.id][5]*GALOPEBBLE_ANIMAL_SCALE,p.angle,p.phase,Math.hypot(p.vx,p.vy)/traits[p.id][0]);
       }
       rock();ctx.restore();
       ctx.setTransform(1,0,0,1,0,0);
@@ -480,6 +510,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       ctx.font='bold '+Math.round(13*ratio)+'px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
       const span=ctx.measureText(text).width+18*ratio;
       x=clamp(x,span/2+2*ratio,width-span/2-2*ratio);
+      y=clamp(y,22*ratio,height-18*ratio);
       ctx.fillStyle='#14324aee';ctx.beginPath();ctx.roundRect(x-span/2,y-12*ratio,span,24*ratio,12*ratio);ctx.fill();
       ctx.strokeStyle='#ffffff';ctx.lineWidth=2*ratio;ctx.stroke();
       ctx.fillStyle=color;ctx.fillText(text,x,y+0.5*ratio);
@@ -507,7 +538,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       const isKeeper=p.slot===0;
       const team=p.team, col=colors[team];
       const size=traits[p.id][5];
-      const info=animalInfo(p.id,size*1.32);
+      const info=animalInfo(p.id,size*GALOPEBBLE_ANIMAL_SCALE);
       const [gx,gy]=project(p.x,p.y,0);
       const k=scale/(1-(.75*(p.y-cy))/distance);
       // Foot ring scaled to each species' footprint: giant for elephant/hippo/rhino, compact for sleek ones.
@@ -567,16 +598,42 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       ctx.setLineDash([9*ratio,6*ratio]);ctx.lineDashOffset=-now*.02*ratio;ctx.stroke();ctx.setLineDash([]);
       const [x,y]=project(arrow.x,arrow.y,3);
       const ringCol=arrow.receiver?colors[arrow.receiver.team]:colors[0];
-      ctx.strokeStyle='rgba(8,45,32,.5)';ctx.lineWidth=5.5*ratio;ctx.beginPath();ctx.ellipse(x,y,22*ratio,12*ratio,0,0,Math.PI*2);ctx.stroke();
-      ctx.strokeStyle=ringCol;ctx.lineWidth=3.2*ratio;ctx.beginPath();ctx.ellipse(x,y,22*ratio,12*ratio,0,0,Math.PI*2);ctx.stroke();
-      ctx.fillStyle='rgba(255,255,255,.92)';ctx.beginPath();ctx.ellipse(x,y,4*ratio,2.2*ratio,0,0,Math.PI*2);ctx.fill();
-      label(x,y-34*ratio,(arrow.high?'浮き球　':'パス　')+(arrow.receiver?names[arrow.receiver.id]:Math.round(dist(arrow,arrow.p)*.046)+' m'),'#fff7b8');
+      const text=(arrow.high?'浮き球　':'パス　')+(arrow.receiver?names[arrow.receiver.id]:Math.round(dist(arrow,arrow.p)*.046)+' m');
+      const safeL=30*ratio,safeR=width-30*ratio,safeT=46*ratio,safeB=height-46*ratio;
+      if(x>=safeL&&x<=safeR&&y>=safeT&&y<=safeB){
+        ctx.strokeStyle='rgba(8,45,32,.5)';ctx.lineWidth=5.5*ratio;ctx.beginPath();ctx.ellipse(x,y,22*ratio,12*ratio,0,0,Math.PI*2);ctx.stroke();
+        ctx.strokeStyle=ringCol;ctx.lineWidth=3.2*ratio;ctx.beginPath();ctx.ellipse(x,y,22*ratio,12*ratio,0,0,Math.PI*2);ctx.stroke();
+        ctx.fillStyle='rgba(255,255,255,.92)';ctx.beginPath();ctx.ellipse(x,y,4*ratio,2.2*ratio,0,0,Math.PI*2);ctx.fill();
+        const lblAbove=y-34*ratio;
+        label(x,lblAbove<66*ratio?y+32*ratio:lblAbove,text,'#fff7b8');
+      }else{
+        // v4: target is off-screen (e.g. GK aiming in 標準 view) — an unmistakable edge pointer still aims at the teammate, label inside the viewport.
+        const [ox,oy]=project(ball.x,ball.y,8);
+        let dirx=x-ox,diry=y-oy;
+        if(Math.hypot(dirx,diry)<1){dirx=arrow.x-arrow.p.x||1;diry=arrow.y-arrow.p.y||0;}
+        const dl=Math.hypot(dirx,diry)||1;dirx/=dl;diry/=dl;
+        const sx=clamp(ox,safeL,safeR),sy=clamp(oy,safeT,safeB);
+        let edge=Infinity;
+        if(dirx>0)edge=Math.min(edge,(safeR-sx)/dirx);else if(dirx<0)edge=Math.min(edge,(safeL-sx)/dirx);
+        if(diry>0)edge=Math.min(edge,(safeB-sy)/diry);else if(diry<0)edge=Math.min(edge,(safeT-sy)/diry);
+        if(!isFinite(edge)||edge<0)edge=0;
+        const ex=sx+dirx*edge,ey=sy+diry*edge,pr=16*ratio;
+        ctx.save();ctx.translate(ex,ey);ctx.rotate(Math.atan2(diry,dirx));
+        ctx.beginPath();ctx.moveTo(pr+7*ratio,0);ctx.lineTo(-pr*.55,-pr*.86);ctx.lineTo(-pr*.55,pr*.86);ctx.closePath();
+        ctx.fillStyle=arrow.high?'#ffd23f':'#ffffff';ctx.strokeStyle='rgba(8,45,32,.92)';ctx.lineWidth=4.6*ratio;ctx.lineJoin='round';ctx.stroke();ctx.fill();
+        ctx.strokeStyle=ringCol;ctx.lineWidth=2.4*ratio;ctx.stroke();
+        ctx.restore();
+        const horiz=Math.abs(dirx)>=Math.abs(diry);
+        const lx=horiz?ex-dirx*22*ratio:ex;
+        const ly=horiz?ey-36*ratio:ey-diry*38*ratio;
+        label(lx,ly,text,'#fff7b8');
+      }
       ctx.restore();
     }
     // ---- Charge gauge for shots ----
     if(charge>=0&&!keeper){
       const fp=players[active];
-      const [fx,fy]=project(fp.x,fp.y,animalInfo(fp.id,traits[fp.id][5]*1.32).top+10);
+      const [fx,fy]=project(fp.x,fp.y,animalInfo(fp.id,traits[fp.id][5]*GALOPEBBLE_ANIMAL_SCALE).top+10);
       const cw=52*ratio,ch=8*ratio,bx=fx-cw/2,by=fy-8*ratio;
       ctx.fillStyle='rgba(10,45,35,.85)';ctx.beginPath();ctx.roundRect(bx-2*ratio,by-2*ratio,cw+4*ratio,ch+4*ratio,(ch+4*ratio)/2);ctx.fill();
       ctx.fillStyle='#ffd23f';ctx.beginPath();ctx.roundRect(bx,by,cw*clamp((elapsed-charge)/.85,0,1),ch,ch/2);ctx.fill();
@@ -654,7 +711,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       if(name==="switch"){
         if(possession?.team===0)return;
         const options=players.slice(0,6).filter(q=>q!==p&&q.slot!==0).sort((a,b)=>dist(a,ball)-dist(b,ball));
-        active=options[0].slot;charge=-1;hud(true);return;
+        active=options[0].slot;charge=-1;manualHold=.75;manualSwitches++;switchLog.push({t:+elapsed.toFixed(2),slot:active,auto:false});if(switchLog.length>30)switchLog.shift();hud(true);return;
       }
       if(name==="shootDown"){charge=elapsed;return;}
       if(p===possession){
@@ -676,12 +733,13 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
       pending=[slot,bench];if(stoppage>0||keeperHasRock()){changes();message("選手交代");}
       else message("次のプレー停止で交代");return true;
     },
-    destroy(){scene?.dispose();disposed=true;cancelAnimationFrame(frame);},
+    destroy(){try{scene?.dispose();}catch(e){}canvas.removeEventListener("webglcontextlost",onContextLost);disposed=true;cancelAnimationFrame(frame);},
     __test:{
+      renderer(){return scene?(scene.lost()?'lost':(scene.healthy()?'3d':'bad')):'2d';},
       state(){
         return {elapsed,remaining,possession:possession?players.indexOf(possession):-1,keeper:keeperHasRock(),keeperDir:{...keeperDir},
           keeperHigh,keeperChoice,aim:aim?{x:aim.x,y:aim.y,high:aim.high,receiver:aim.receiver?aim.receiver.slot:null}:null,
-          active,scores:scores.slice(),finished,paused,
+          active,scores:scores.slice(),finished,paused,autoSwitches,manualSwitches,switchCooldown,manualHold,passLock,cameraMode:camera.mode,charge,switchLog:switchLog.slice(-12),
           players:players.map(p=>({team:p.team,slot:p.slot,x:p.x,y:p.y,vx:p.vx,vy:p.vy})),
           ball:{x:ball.x,y:ball.y,z:ball.z,vx:ball.vx,vy:ball.vy,vz:ball.vz}};
       },
@@ -692,6 +750,7 @@ function startGame(canvas, roster, venue, onHud, onEnd) {
         return [width/2+(x-cx)*k,height/2+((scene?.66144:1)*(y-cy)-z*(scene?.75:.57))*k];
       },
       placeBall(x,y,z=0){if(possession)possession=null;ball.x=x;ball.y=y;ball.z=z;ball.vx=ball.vy=ball.vz=0;trail.length=0;},
+      placePlayer(slot,x,y){const p=players[slot];if(!p)return;p.x=x;p.y=y;p.vx=p.vy=0;},
       setBall(x,y,z,vx,vy,vz){if(possession)possession=null;ball.x=x;ball.y=y;ball.z=z;ball.vx=vx;ball.vy=vy;ball.vz=vz;trail.length=0;},
       giveKeeper(){give(players[0]);}
     }
