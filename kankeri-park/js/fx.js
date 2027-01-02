@@ -43,7 +43,7 @@ export function createSector(colorHex) {
     curHalf = half; curRange = range;
     // ----- flat ground fan with radial alpha falloff
     const rings = [0.0, 0.3, 0.62, 1.0];
-    const alphas = [0.34, 0.22, 0.1, 0.0];
+    const alphas = [0.3, 0.2, 0.095, 0.0];
     const pos = [], col = [], idx = [];
     for (let ri = 0; ri < rings.length; ri++) {
       const r = rings[ri] * range;
@@ -71,8 +71,8 @@ export function createSector(colorHex) {
     const cpos = [], ccol = [], cidx = [];
     const layers = [
       { t: 0.02, y: apexY, r: 0.015, a: 0.0 },
-      { t: 0.35, y: apexY + (groundY - apexY) * 0.42, r: range * 0.42, a: 0.16 },
-      { t: 0.68, y: apexY + (groundY - apexY) * 0.72, r: range * 0.72, a: 0.085 },
+      { t: 0.35, y: apexY + (groundY - apexY) * 0.42, r: range * 0.42, a: 0.115 },
+      { t: 0.68, y: apexY + (groundY - apexY) * 0.72, r: range * 0.72, a: 0.06 },
       { t: 1.0, y: groundY, r: range, a: 0.0 },
     ];
     for (let li = 0; li < layers.length; li++) {
